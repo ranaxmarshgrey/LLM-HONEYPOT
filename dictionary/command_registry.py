@@ -21,6 +21,7 @@ from dictionary.command_handlers import (
     handle_curl,
     handle_date,
     handle_df,
+    handle_du,
     handle_docker,
     handle_dpkg,
     handle_echo,
@@ -105,6 +106,7 @@ COMMAND_HANDLERS: Dict[str, HandlerFunc] = {
     "date": handle_date,
     "uptime": handle_uptime,
     "df": handle_df,
+    "du": handle_du,
     "free": handle_free,
     "top": handle_top,
 

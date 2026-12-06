@@ -443,6 +443,37 @@ def handle_df(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> s
     return fakefs.get_disk_usage()
 
 
+def handle_du(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
+    """Report occupied mount space or allocated blocks for a simulated path."""
+    requested = cmd.args or [session.current_directory]
+    mounts = {mount: used for _, _, used, _, mount in fakefs.get_mount_snapshot()}
+    overlay = session.overlay
+    rows = []
+    for target in requested:
+        path = _resolve(fakefs, session, target)
+        if not overlay.exists(path, fakefs):
+            rows.append(f"du: cannot access '{target}': No such file or directory")
+            continue
+        allocated = mounts.get(path)
+        if allocated is None:
+            prefix = path.rstrip("/") + "/"
+            allocated = 0
+            entries = dict(fakefs.persona.filesystem)
+            entries.update(overlay.entries)
+            for candidate, entry in entries.items():
+                if candidate != path and not candidate.startswith(prefix):
+                    continue
+                if not overlay.exists(candidate, fakefs):
+                    continue
+                size = getattr(entry, "size_bytes", None)
+                if size is None:
+                    size = 4096 if entry.type == "directory" else len((entry.content or "").encode("utf8"))
+                allocated += ((size + 4095) // 4096) * 4096
+        formatted = fakefs.human_size(allocated) if any("h" in f for f in cmd.flags) else str(allocated // 1024)
+        rows.append(f"{formatted}\t{target}")
+    return "\n".join(rows)
+
+
 def handle_free(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
     return fakefs.get_memory_usage()
 
@@ -1124,13 +1155,13 @@ def handle_systemctl(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedComman
         svc = _find_service(fakefs, args[1])
         if svc is None:
             return f"Unit {args[1]}.service could not be found."
-        process = next((p for p in fakefs.persona.processes
+        process = next((p for p in fakefs.get_process_snapshot()
                         if p.command == svc.process_cmdline and p.user == svc.user), None)
         pid = process.pid if process else 0
         return (
             f"* {svc.unit} - {svc.name.title()} Service\n"
             f"     Loaded: loaded (/lib/systemd/system/{svc.unit}; enabled)\n"
-            f"     Active: active (running)\n"
+            f"     Active: active (running){fakefs.process_since(process)}\n"
             f"   Main PID: {pid} ({svc.name})\n"
             f"    CGroup: /system.slice/{svc.unit}\n"
             f"            `-{pid} {svc.process_cmdline}"

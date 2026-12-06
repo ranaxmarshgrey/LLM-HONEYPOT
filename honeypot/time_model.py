@@ -80,7 +80,11 @@ class RuntimeTimeModel:
         return timezone.utc
 
     def now_local(self) -> datetime:
-        return datetime.fromtimestamp(self.now_epoch(), tz=self._tz())
+        return self.at_epoch(self.now_epoch())
+
+    def at_epoch(self, epoch: float) -> datetime:
+        """Render an epoch in the deployment's timezone."""
+        return datetime.fromtimestamp(epoch, tz=self._tz())
 
     def uptime_seconds(self) -> int:
         return max(1, int(self.now_epoch() - self.last_boot_epoch))

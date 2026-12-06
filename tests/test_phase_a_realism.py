@@ -111,7 +111,12 @@ def test_time_varying_resource_displays(bundle):
     assert fs.get_disk_usage() != before_disk
     assert fs.get_memory_usage() != before_memory
     assert "load average:" in fs.get_top_snapshot()
-    assert fs.get_memory_usage() in fs.get_top_snapshot()
+    total, used, free, _, _, _ = fs.get_memory_snapshot()
+    memory = fs.get_top_snapshot().splitlines()[3]
+    assert f"{total:.1f} total" in memory
+    assert f"{used:.1f} used" in memory
+    assert f"{free:.1f} free" in memory
+    assert list(map(int, fs.get_memory_usage().splitlines()[1].split()[1:4])) == [total, used, free]
 
 
 def test_sleep_duration_is_bounded():
@@ -121,3 +126,62 @@ def test_sleep_duration_is_bounded():
     assert sleep_duration(["1m"]) == 2
     with pytest.raises(ValueError, match="invalid time interval"):
         sleep_duration(["-1"])
+
+
+def test_export_visible_via_env_and_conditionals_via_l1(dispatcher):
+    d, model = dispatcher
+    assert "X=1" in d.dispatch("export X=1; env")[0].splitlines()
+    output, source = d.dispatch("id && false || echo x")
+    assert source == "l1"
+    assert output.splitlines()[-1] == "x"
+    assert "wrong" not in d.dispatch("id && false && echo wrong")[0]
+    model.assert_not_called()
+
+
+def test_procps_and_systemd_use_same_process(dispatcher):
+    d, _ = dispatcher
+    fs, clock = d.fakefs, d._time_model
+    proc = next(p for p in fs.get_process_snapshot() if "sshd" in p.command)
+    assert clock.last_boot_epoch <= proc.start_epoch <= clock.now_epoch()
+    assert proc.mem_percent == pytest.approx(100 * proc.rss / (fs.persona.memory.total_mb * 1024))
+    top = d.dispatch("top -bn1")[0].splitlines()
+    for line, label in zip(top, ("top -", "Tasks:", "%Cpu(s):", "MiB Mem :", "MiB Swap:")):
+        assert line.startswith(label)
+    assert top[6].split() == "PID USER PR NI VIRT RES SHR S %CPU %MEM TIME+ COMMAND".split()
+    row = next(line.split() for line in top[7:] if line.split()[0] == str(proc.pid))
+    assert (int(row[5]), row[9]) == (proc.rss, f"{proc.mem_percent:.1f}")
+    assert row[10].removesuffix(".00") == proc.time
+    ps_row = next(line.split() for line in d.dispatch("ps aux")[0].splitlines()[1:]
+                  if line.split()[1] == str(proc.pid))
+    assert (ps_row[3], int(ps_row[5]), ps_row[8], ps_row[9]) == (
+        row[9], proc.rss, proc.start, proc.time)
+    when = clock.at_epoch(proc.start_epoch)
+    assert f"since {when:%a %Y-%m-%d %H:%M:%S %Z}" in d.dispatch("systemctl status ssh")[0]
+
+
+def test_mounts_and_du_share_model(dispatcher):
+    d, _ = dispatcher
+    rows = {line.split()[-1]: line.split() for line in d.dispatch("df -h")[0].splitlines()[1:]}
+    assert {"/", "/run", "/dev/shm", "/boot/efi"} <= rows.keys()
+    assert rows["/run"][0] == rows["/dev/shm"][0] == "tmpfs"
+    assert "." not in rows["/"][1]
+    assert "." not in rows["/"][2]
+    for path in rows:
+        assert d.dispatch(f"du -sh {path}")[0].split()[0] == rows[path][2]
+
+
+def test_boot_mount_metadata_and_seeded_skeleton(dispatcher, bundle):
+    from datetime import datetime
+    from persona.bundle_adapter import fakefs_from_bundle
+
+    d, _ = dispatcher
+    fs = d.fakefs.persona.filesystem
+    for path in ("/proc", "/sys", "/dev", "/run"):
+        assert int(datetime.fromisoformat(fs[path].modified).timestamp()) == d._time_model.last_boot_epoch
+    for path in ("/etc", "/usr", "/var"):
+        assert fs[path].link_count == 2 + sum(fs[f"{path}/{child}"].type == "directory"
+                                               for child in fs[path].children)
+        assert int(datetime.fromisoformat(fs[path].modified.replace("Z","+00:00")).timestamp()) >= bundle.time_model.install_epoch
+    other = fakefs_from_bundle(generate_bundle(GenInput("web_server", seed=72), llm=None)).persona.filesystem
+    assert any(fs[path].modified != other[path].modified for path in ("/usr","/var"))
+    assert {"apt","systemd","pam.d","nsswitch.conf","resolv.conf","passwd"} <= set(d.dispatch("ls /etc")[0].split())

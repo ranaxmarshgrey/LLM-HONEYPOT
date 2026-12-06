@@ -722,3 +722,320 @@ Filesystem      Size  Used Avail Use% Mounted on
 Filesystem      Size  Used Avail Use% Mounted on
 /dev/sda1        160G  35.2G  124.8G   22% /
 ~~~
+
+# Phase A.1
+
+[Before](2026-12-06_no-llm_a1/before.jsonl), [after](2026-12-06_no-llm_a1/after.jsonl), and [Ubuntu utility references](2026-12-06_no-llm_a1/ubuntu_reference.jsonl).
+
+## top -bn1
+
+**Before**
+
+~~~text
+top - 15:56:35 up 24 days, 17:22,  1 user,  load average: 0.49, 0.51, 0.77
+              total        used        free      shared  buff/cache   available
+Mem:          4096         1462         1610           40         1024         2634
+Swap:            0            0            0
+
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+root             1  0.0  0.1 376129 56622 ?        Ss   Apr01   0:25 /sbin/init
+root           804  0.0  0.1 269610 27743 ?        Ss   Apr01   0:18 /usr/sbin/sshd -D
+root           815  0.0  0.3 525897 150276 ?        Ss   Apr01   0:38 nginx: master process /usr/sbin/nginx -g daemon on;
+root           840  0.0  0.2 107498 55637 ?        Ss   Apr01   0:19 /usr/sbin/cron -f
+www-data       856  0.5  2.3 580644 86164 ?        Sl   Apr01   0:16 nginx: worker process
+~~~
+
+**After**
+
+~~~text
+top - 15:56:35 up 24 days, 17:22,  1 user,  load average: 0.49, 0.51, 0.77
+Tasks:   5 total,   0 running,   5 sleeping,   0 stopped,   0 zombie
+%Cpu(s):   1.3 us,  0.0 sy,  0.0 ni,  98.7 id,  0.0 wa,  0.0 hi,  0.0 si,  0.0 st
+MiB Mem :   4096.0 total,   1610.0 free,   1462.0 used,   1024.0 buff/cache
+MiB Swap:      0.0 total,      0.0 free,      0.0 used.   2634.0 avail Mem
+
+    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND
+    875 www-data  20   0  132342  18906   4726 S   1.3   0.5   462:49.00 nginx
+      1 root      20   0   37835   5405   1351 S   0.0   0.1     0:00.00 init
+    816 root      20   0   34662  11554   2888 S   0.0   0.3     0:00.00 sshd
+    825 root      20   0   61372  15343   3835 S   0.0   0.4     0:00.00 nginx
+    836 root      20   0   88630   8863   2215 S   0.0   0.2     0:00.00 cron
+~~~
+
+## ps aux
+
+**Before**
+
+~~~text
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+root             1  0.0  0.1 376129 56622 ?        Ss   Apr01   0:25 /sbin/init
+root           804  0.0  0.1 269610 27743 ?        Ss   Apr01   0:18 /usr/sbin/sshd -D
+root           815  0.0  0.3 525897 150276 ?        Ss   Apr01   0:38 nginx: master process /usr/sbin/nginx -g daemon on;
+root           840  0.0  0.2 107498 55637 ?        Ss   Apr01   0:19 /usr/sbin/cron -f
+www-data       856  0.5  2.3 580644 86164 ?        Sl   Apr01   0:16 nginx: worker process
+~~~
+
+**After**
+
+~~~text
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+root             1  0.0  0.1  37835  5405 ?        Ss   Nov11   0:00 /sbin/init
+root           816  0.0  0.3  34662 11554 ?        Ss   Nov11   0:00 /usr/sbin/sshd -D
+root           825  0.0  0.4  61372 15343 ?        Ss   Nov11   0:00 nginx: master process /usr/sbin/nginx -g daemon on;
+root           836  0.0  0.2  88630  8863 ?        Ss   Nov11   0:00 /usr/sbin/cron -f
+www-data       875  1.3  0.5 132342 18906 ?        Sl   Nov11 462:49 nginx: worker process
+~~~
+
+## ps -ef
+
+**Before**
+
+~~~text
+UID          PID    PPID  C STIME TTY          TIME CMD
+root             1       0  0 Apr01 ?            0:25 /sbin/init
+root           804       1  0 Apr01 ?            0:18 /usr/sbin/sshd -D
+root           815       1  0 Apr01 ?            0:38 nginx: master process /usr/sbin/nginx -g daemon on;
+root           840       1  0 Apr01 ?            0:19 /usr/sbin/cron -f
+www-data       856       1  0 Apr01 ?            0:16 nginx: worker process
+~~~
+
+**After**
+
+~~~text
+UID          PID    PPID  C STIME TTY          TIME CMD
+root             1       0  0 Nov11 ?            0:00 /sbin/init
+root           816       1  0 Nov11 ?            0:00 /usr/sbin/sshd -D
+root           825       1  0 Nov11 ?            0:00 nginx: master process /usr/sbin/nginx -g daemon on;
+root           836       1  0 Nov11 ?            0:00 /usr/sbin/cron -f
+www-data       875       1  1 Nov11 ?          462:49 nginx: worker process
+~~~
+
+## systemctl status ssh
+
+**Before**
+
+~~~text
+* ssh.service - Sshd Service
+     Loaded: loaded (/lib/systemd/system/ssh.service; enabled)
+     Active: active (running)
+   Main PID: 804 (sshd)
+    CGroup: /system.slice/ssh.service
+            `-804 /usr/sbin/sshd -D
+~~~
+
+**After**
+
+~~~text
+* ssh.service - Sshd Service
+     Loaded: loaded (/lib/systemd/system/ssh.service; enabled)
+     Active: active (running) since Wed 2026-11-11 22:34:53 UTC; 24 days 17h ago
+   Main PID: 816 (sshd)
+    CGroup: /system.slice/ssh.service
+            `-816 /usr/sbin/sshd -D
+~~~
+
+## free -m
+
+**Before**
+
+~~~text
+              total        used        free      shared  buff/cache   available
+Mem:          4096         1462         1610           40         1024         2634
+Swap:            0            0            0
+~~~
+
+**After**
+
+~~~text
+              total        used        free      shared  buff/cache   available
+Mem:          4096         1462         1610           40         1024         2634
+Swap:            0            0            0
+~~~
+
+## df -h
+
+**Before**
+
+~~~text
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda1        160G  35.2G  124.8G   22% /
+~~~
+
+**After**
+
+~~~text
+Filesystem      Size  Used Avail Use% Mounted on
+tmpfs            410M  2.5M  408M    1% /run
+/dev/sda1        160G   36G  125G   23% /
+tmpfs            2.0G   38M  2.0G    2% /dev/shm
+/dev/sda15       512M  6.0M  506M    2% /boot/efi
+~~~
+
+## du -sh / /run /dev/shm /boot/efi
+
+**Before**
+
+~~~text
+bash: du: command not found
+~~~
+
+**After**
+
+~~~text
+36G	/
+2.5M	/run
+38M	/dev/shm
+6.0M	/boot/efi
+~~~
+
+## ls -la /
+
+**Before**
+
+~~~text
+total 182
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 .
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 ..
+lrwxrwxrwx  1 root     root            7 Feb 01 10:23 bin -> usr/bin
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 boot
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 dev
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 etc
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 home
+lrwxrwxrwx  1 root     root            7 Feb 01 10:23 lib -> usr/lib
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 lib32
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 lib64
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 libx32
+drwx------  2 root     root         4096 Feb 01 10:23 lost+found
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 media
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 mnt
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 opt
+dr-xr-xr-x  2 root     root         4096 Feb 01 10:23 proc
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 root
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 run
+lrwxrwxrwx  1 root     root            8 Feb 01 10:23 sbin -> usr/sbin
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 snap
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 srv
+dr-xr-xr-x  2 root     root         4096 Feb 01 10:23 sys
+drwxrwxrwt  2 root     root         4096 Feb 01 10:23 tmp
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 usr
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 var
+~~~
+
+**After**
+
+~~~text
+total 182
+drwxr-xr-x 22 root     root         4096 Feb 01 10:23 .
+drwxr-xr-x 22 root     root         4096 Feb 01 10:23 ..
+lrwxrwxrwx  1 root     root            7 Feb 01 10:23 bin -> usr/bin
+drwxr-xr-x  3 root     root         4096 Sep 22 10:44 boot
+drwxr-xr-x  3 root     root         4096 Nov 11 22:34 dev
+drwxr-xr-x 26 root     root         4096 Feb 01 10:23 etc
+drwxr-xr-x  3 root     root         4096 Feb 01 10:23 home
+lrwxrwxrwx  1 root     root            7 Feb 01 10:23 lib -> usr/lib
+drwxr-xr-x  2 root     root         4096 Dec 25 00:24 lib32
+drwxr-xr-x  2 root     root         4096 Mar 18 22:50 lib64
+drwxr-xr-x  2 root     root         4096 Sep 13 22:13 libx32
+drwx------  2 root     root         4096 Aug 05 05:30 lost+found
+drwxr-xr-x  2 root     root         4096 Dec 23 10:40 media
+drwxr-xr-x  2 root     root         4096 Feb 13 11:40 mnt
+drwxr-xr-x  2 root     root         4096 Apr 16 06:29 opt
+dr-xr-xr-x  2 root     root         4096 Nov 11 22:34 proc
+drwxr-xr-x  2 root     root         4096 Feb 01 10:23 root
+drwxr-xr-x  2 root     root         4096 Nov 11 22:34 run
+lrwxrwxrwx  1 root     root            8 Feb 01 10:23 sbin -> usr/sbin
+drwxr-xr-x  2 root     root         4096 Dec 14 22:08 snap
+drwxr-xr-x  2 root     root         4096 Jun 12 02:41 srv
+dr-xr-xr-x  2 root     root         4096 Nov 11 22:34 sys
+drwxrwxrwt  2 root     root         4096 Jul 22 05:16 tmp
+drwxr-xr-x 11 root     root         4096 Feb 01 10:23 usr
+drwxr-xr-x 12 root     root         4096 Feb 01 10:23 var
+~~~
+
+## ls /etc
+
+**Before**
+
+~~~text
+crontab  group  hostname  hosts  nginx  os-release  passwd  resolv.conf  shadow  ssh
+~~~
+
+**After**
+
+~~~text
+adduser.conf  alternatives  apt  bash.bashrc  cron.d  cron.daily  crontab  debconf.conf  debian_version  default  deluser.conf  dpkg  environment  fstab  gai.conf  group  host.conf  hostname  hosts  init.d  issue  issue.net  ld.so.conf  login.defs  logrotate.d  lsb-release  machine-id  mime.types  modprobe.d  modules  multipath  netplan  networks  nginx  nsswitch.conf  opt  os-release  pam.d  passwd  profile  profile.d  protocols  resolv.conf  security  services  shadow  shells  skel  ssh  ssl  sysctl.conf  sysctl.d  systemd  timezone  update-motd.d  vim  xdg
+~~~
+
+## ls /usr /var /etc
+
+**Before**
+
+~~~text
+/usr:
+bin  lib  local  sbin
+
+/var:
+log  www
+
+/etc:
+crontab  group  hostname  hosts  nginx  os-release  passwd  resolv.conf  shadow  ssh
+~~~
+
+**After**
+
+~~~text
+/usr:
+bin  include  lib  lib32  libexec  local  sbin  share  src
+
+/var:
+backups  cache  lib  local  log  mail  opt  spool  tmp  www
+
+/etc:
+adduser.conf  alternatives  apt  bash.bashrc  cron.d  cron.daily  crontab  debconf.conf  debian_version  default  deluser.conf  dpkg  environment  fstab  gai.conf  group  host.conf  hostname  hosts  init.d  issue  issue.net  ld.so.conf  login.defs  logrotate.d  lsb-release  machine-id  mime.types  modprobe.d  modules  multipath  netplan  networks  nginx  nsswitch.conf  opt  os-release  pam.d  passwd  profile  profile.d  protocols  resolv.conf  security  services  shadow  shells  skel  ssh  ssl  sysctl.conf  sysctl.d  systemd  timezone  update-motd.d  vim  xdg
+~~~
+
+## export X=1; env
+
+**Before**
+
+~~~text
+HOME=/home/demo
+USER=demo
+LOGNAME=demo
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+PS1=demo@web-svc-02:~$
+LANG=en_US.UTF-8
+TERM=xterm-256color
+X=1
+~~~
+
+**After**
+
+~~~text
+HOME=/home/demo
+USER=demo
+LOGNAME=demo
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+PS1=demo@web-svc-02:~$
+LANG=en_US.UTF-8
+TERM=xterm-256color
+X=1
+~~~
+
+## id && false || echo x
+
+**Before**
+
+~~~text
+uid=1000(demo) gid=1000(demo) groups=1000(demo),27(sudo)
+x
+~~~
+
+**After**
+
+~~~text
+uid=1000(demo) gid=1000(demo) groups=1000(demo),27(sudo)
+x
+~~~

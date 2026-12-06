@@ -17,3 +17,14 @@ P6 checkout.
 Open items include GNU option and stream fidelity outside the recorded forms,
 conditional semantics in L1-routed chains, and live integration. Phase A has
 not been merged. Later phases remain pending under the phase-order gate.
+
+## 2026-12-06 · Phase A.1 acceptance
+
+Added procps-style top output, shared process timestamps and resource counters,
+GNU-style human-readable mount figures, and an expanded Ubuntu directory tree.
+L1 conditional chains now respect the tested short-circuit behavior.
+
+- Full suite: **1,484 passed, 1 skipped**. Live Cowrie acceptance requires a running listener.
+- **12 matched before-and-after cases** and **27 matching Ubuntu utility fixtures**.
+  See [A.1 capture](realism_fixes/2026-12-06_no-llm_a1/) and [before and after](realism_fixes/BEFORE_AFTER.md).
+- The utility comparisons cover the recorded command forms. History uses command-order comparison and the environment check uses an identical explicit fixture.

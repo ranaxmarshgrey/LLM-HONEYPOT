@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import stat as stat_mod
+from math import ceil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -100,6 +101,7 @@ class ProcessInfo(BaseModel):
     start: str
     time: str
     command: str
+    start_epoch: Optional[int] = None
 
 
 class FileEntry(BaseModel):
@@ -113,6 +115,7 @@ class FileEntry(BaseModel):
     content: Optional[str] = None
     children: Optional[List[str]] = None
     link_target: Optional[str] = None
+    link_count: Optional[int] = None
 
 
 class DiskInfo(BaseModel):
@@ -419,7 +422,7 @@ class FakeFS:
         """
         flags = flags or ["aux"]
         flag_str = " ".join(flags)
-        all_procs = list(self._persona.processes) + self._session_processes
+        all_procs = self.get_process_snapshot()
 
         if "-ef" in flag_str or "-e" in flag_str:
             lines = ["UID          PID    PPID  C STIME TTY          TIME CMD"]
@@ -557,20 +560,135 @@ class FakeFS:
         return f" {now_str} {up_str},  {user_count} user,  load average: {load}"
 
     def set_runtime_time_model(self, model) -> None:
-        """Use the deployment clock for bundle-backed resource snapshots."""
+        """Bind the deployment clock and refresh virtual mount timestamps."""
         self._runtime_time_model = model
+        stamp = datetime.fromtimestamp(model.last_boot_epoch, timezone.utc).isoformat()
+        for path in ("/proc", "/sys", "/dev", "/run", "/dev/shm"):
+            entry = self._persona.filesystem.get(path)
+            if entry is not None:
+                entry.modified = stamp
 
-    def _runtime_load(self) -> float:
+    def get_process_snapshot(self) -> List[ProcessInfo]:
+        """Compute shared ps, top and systemd process fields."""
+        processes = list(self._persona.processes) + self._session_processes
         model = getattr(self, "_runtime_time_model", None)
-        return model.load_average()[0] if model is not None else 0.0
+        if model is None:
+            return processes
+        now = model.now_epoch()
+        result = []
+        for proc in processes:
+            delay = 0 if proc.pid == 1 else 2 + proc.pid % 50
+            start = int(max(model.last_boot_epoch, min(now, model.last_boot_epoch + delay)))
+            age = max(0, now - start)
+            cpu_secs = int(age * min(100, max(0, proc.cpu_percent)) / 100)
+            minutes, seconds = divmod(cpu_secs, 60)
+            local = model.at_epoch(start)
+            result.append(proc.model_copy(update={
+                "start_epoch": start,
+                "start": local.strftime("%H:%M" if age < 86400 else "%b%d"),
+                "time": f"{minutes}:{seconds:02d}",
+                "mem_percent": 100 * proc.rss / max(1, self._persona.memory.total_mb * 1024),
+            }))
+        return result
+
+    def process_since(self, proc: Optional[ProcessInfo]) -> str:
+        """Describe the same start instant that ps uses."""
+        model = getattr(self, "_runtime_time_model", None)
+        if model is None or proc is None or proc.start_epoch is None:
+            return ""
+        started = model.at_epoch(proc.start_epoch)
+        days, left = divmod(max(0, int(model.now_epoch() - proc.start_epoch)), 86400)
+        hours, left = divmod(left, 3600)
+        minutes, seconds = divmod(left, 60)
+        elapsed = (f"{days} days {hours}h" if days else f"{hours}h {minutes}min"
+                   if hours else f"{minutes}min {seconds}s" if minutes else f"{seconds}s")
+        return f" since {started:%a %Y-%m-%d %H:%M:%S %Z}; {elapsed} ago"
+
+    def get_memory_snapshot(self) -> tuple[int, int, int, int, int, int]:
+        """Return total, used, free, shared, cache and available MiB."""
+        m = self._persona.memory
+        model = getattr(self, "_runtime_time_model", None)
+        load = model.load_average()[0] if model else 0.0
+        delta = min(m.free_mb, int(m.total_mb * load * 0.015))
+        return (m.total_mb, m.used_mb + delta, m.free_mb - delta,
+                m.shared_mb, m.buff_cache_mb, max(0, m.available_mb - delta))
 
     def get_top_snapshot(self) -> str:
-        """Return a finite process and resource snapshot for simulated top."""
+        """Render a finite procps-style display from the shared snapshots."""
         model = getattr(self, "_runtime_time_model", None)
-        header = f"top -{model.uptime_string() if model else self.get_uptime_string()}"
-        return "\n".join((header, self.get_memory_usage(), "", self.get_process_list()))
+        processes = self.get_process_snapshot()
+        total, used, free, _, cache, available = self.get_memory_snapshot()
+        running, stopped, zombies = (sum(p.stat.startswith(state) for p in processes) for state in "RTZ")
+        sleeping = len(processes) - running - stopped - zombies
+        cpu = min(100, sum(p.cpu_percent for p in processes))
+        uptime = model.uptime_string() if model else self.get_uptime_string()
+        lines = [
+            f"top -{uptime}",
+            f"Tasks: {len(processes):3} total, {running:3} running, {sleeping:3} sleeping,"
+            f" {stopped:3} stopped, {zombies:3} zombie",
+            f"%Cpu(s): {cpu:5.1f} us,  0.0 sy,  0.0 ni, {100 - cpu:5.1f} id,"
+            "  0.0 wa,  0.0 hi,  0.0 si,  0.0 st",
+            f"MiB Mem : {total:8.1f} total, {free:8.1f} free, {used:8.1f} used, {cache:8.1f} buff/cache",
+            f"MiB Swap: {0:8.1f} total, {0:8.1f} free, {0:8.1f} used. {available:8.1f} avail Mem",
+            "",
+            "    PID USER      PR  NI    VIRT    RES    SHR S  %CPU  %MEM     TIME+ COMMAND",
+        ]
+        for p in sorted(processes, key=lambda proc: (-proc.cpu_percent, proc.pid)):
+            timer = p.time if ":" in p.time else f"0:{p.time}"
+            name = p.command.split(maxsplit=1)[0].rsplit("/", 1)[-1].rstrip(":")
+            lines.append(f"{p.pid:7d} {p.user[:8]:8s}  20   0 {p.vsz:7d} {p.rss:6d}"
+                         f" {p.rss // 4:6d} {p.stat[:1] or 'S'} {p.cpu_percent:5.1f}"
+                         f" {p.mem_percent:5.1f} {timer:>8}.00 {name}")
+        return "\n".join(lines)
+
+    @staticmethod
+    def human_size(size: int) -> str:
+        """Format bytes as GNU-style binary magnitudes rounded upward."""
+        if size <= 0:
+            return "0"
+        amount = float(size)
+        for unit in ("", "K", "M", "G", "T", "P"):
+            if amount < 1024 or unit == "P":
+                if unit and amount < 10:
+                    rounded = ceil(amount * 10) / 10
+                    return f"{rounded:.1f}{unit}" if rounded < 10 else f"10{unit}"
+                return f"{ceil(amount)}{unit}"
+            amount /= 1024
+        raise AssertionError("unreachable")
+
+    def get_mount_snapshot(self) -> list[tuple[str, int, int, int, str]]:
+        """Return filesystem, total, used, available, and mount in bytes."""
+        d = self._persona.disk
+        model = getattr(self, "_runtime_time_model", None)
+        days = max(0, (model.now_epoch() - model.deployment_epoch) / 86400) if model else 0
+        growth = min(d.available_gb * 0.1, days * 0.025)
+        gib = 1024 ** 3
+        root = (d.filesystem, int(d.total_gb * gib), int((d.used_gb + growth) * gib),
+                int((d.available_gb - growth) * gib), d.mount)
+        if model is None:
+            return [root]
+        mib = 1024 ** 2
+        mem = self._persona.memory.total_mb * mib
+        shared = self._persona.memory.shared_mb * mib
+        run_cap, shm_cap = mem // 10, mem // 2
+        run_used = min(run_cap, shared // 16)
+        shm_used = min(shm_cap, shared - run_used)
+        return [("tmpfs", run_cap, run_used, run_cap - run_used, "/run"), root,
+                ("tmpfs", shm_cap, shm_used, shm_cap - shm_used, "/dev/shm"),
+                ("/dev/sda15", 512 * mib, 6 * mib, 506 * mib, "/boot/efi")]
 
     def get_disk_usage(self) -> str:
+        """Render df -h from the shared mount snapshot."""
+        if getattr(self, "_runtime_time_model", None) is None:
+            return self._legacy_disk_usage()
+        lines = ["Filesystem      Size  Used Avail Use% Mounted on"]
+        for fs, total, used, avail, mount in self.get_mount_snapshot():
+            large, consumed, left = map(self.human_size, (total, used, avail))
+            percent = ceil(100 * used / (used + avail)) if used + avail else 0
+            lines.append(f"{fs:15} {large:>5} {consumed:>5} {left:>5} {percent:>4}% {mount}")
+        return "\n".join(lines)
+
+    def _legacy_disk_usage(self) -> str:
         """Simulate ``df -h`` output."""
         d = self._persona.disk
         model = getattr(self, "_runtime_time_model", None)
@@ -585,13 +703,12 @@ class FakeFS:
         )
 
     def get_memory_usage(self) -> str:
-        """Simulate ``free -m`` output."""
-        m = self._persona.memory
-        delta = min(m.free_mb, int(m.total_mb * self._runtime_load() * 0.015))
+        """Simulate free -m with the same memory counters as top."""
+        total, used, free, shared, cache, avail = self.get_memory_snapshot()
         return (
             "              total        used        free      shared  buff/cache   available\n"
-            f"Mem:    {m.total_mb:>10d}   {m.used_mb + delta:>10d}   {m.free_mb - delta:>10d}   "
-            f"{m.shared_mb:>10d}   {m.buff_cache_mb:>10d}   {max(0, m.available_mb - delta):>10d}\n"
+            f"Mem:    {total:>10d}   {used:>10d}   {free:>10d}   "
+            f"{shared:>10d}   {cache:>10d}   {avail:>10d}\n"
             f"Swap:   {0:>10d}   {0:>10d}   {0:>10d}"
         )
 
@@ -768,7 +885,7 @@ class FakeFS:
         if entry.type == "symlink":
             perm = "l" + perm[1:]
             name = f"{name} -> {entry.link_target}"
-        nlinks = 2 if entry.type == "directory" else 1
+        nlinks = entry.link_count or (2 if entry.type == "directory" else 1)
         size = entry.size_bytes if entry.size_bytes is not None else 4096
         mod = entry.modified
         try:

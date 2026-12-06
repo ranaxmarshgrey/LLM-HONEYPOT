@@ -212,7 +212,15 @@ class L1Layer:
         paths: List[str] = []
         outputs: List[str] = []
 
+        from dictionary.pure_commands import command_success
+        end = 0
+        last_ok = True
         for part in chain_parts(raw):
+            start = raw.find(part, end)
+            separator = raw[end:start].strip() if start >= 0 else ""
+            end = start + len(part) if start >= 0 else end
+            if (separator == "&&" and not last_ok) or (separator == "||" and last_ok):
+                continue
             stages = pipeline_stages(part)
             if not stages:
                 continue
@@ -224,6 +232,9 @@ class L1Layer:
                 text = self._apply_filter(text, filt)
                 segments.append(filt)
                 handlers.append("l1")
+            final = parse_command(stages[-1], getattr(session, "environment", None))
+            source = "error" if text.startswith("-bash:") else h0
+            last_ok = command_success(final, session, self._fakefs, source, text)
             outputs.append(text)
 
         combined = "\n".join(o for o in outputs if o != "")

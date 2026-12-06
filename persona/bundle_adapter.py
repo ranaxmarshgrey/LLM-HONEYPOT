@@ -105,16 +105,14 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
         else:
             pid += rng.randint(3, 40)
             this_pid, ppid = pid, 1
-        if p.cpu_profile == "idle":
-            cpu, mem = 0.0, round(rng.uniform(0.1, 0.6), 1)
-        elif p.cpu_profile == "bursty":
-            cpu, mem = round(rng.uniform(0.2, 2.0), 1), round(rng.uniform(1.0, 4.0), 1)
-        else:
-            cpu, mem = round(rng.uniform(0.0, 0.5), 1), round(rng.uniform(0.3, 1.5), 1)
+        cpu = (0.0 if p.cpu_profile == "idle" else round(rng.uniform(0.2, 2.0), 1)
+               if p.cpu_profile == "bursty" else round(rng.uniform(0.0, 0.5), 1))
+        rss = _service_rss(p.cmdline, idn.mem_mb, rng)
+        mem = 100 * rss / (idn.mem_mb * 1024)
         processes.append({
             "pid": this_pid, "ppid": ppid, "user": p.user,
             "cpu_percent": cpu, "mem_percent": mem,
-            "vsz": rng.randint(8000, 900000), "rss": rng.randint(2000, 180000),
+            "vsz": rss * rng.randint(3, 12), "rss": rss,
             "tty": "?", "stat": "Ss" if ppid == 0 or p.cpu_profile == "idle" else "Sl",
             "start": _mon_day(tm.last_boot_epoch), "time": f"0:{rng.randint(0, 59):02d}",
             "command": p.cmdline,
@@ -176,7 +174,7 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
             "size_bytes": len(resolv.encode("utf-8")), "content": resolv,
         }
 
-    _add_root_layout(fs, tm.install_epoch)
+    _add_root_layout(fs, tm.install_epoch, tm.last_boot_epoch, bundle.seed)
     _ensure_identity_files(fs, system, users, now_epoch)
     _ensure_parent_dirs(fs, now_epoch)
     _build_children(fs)
@@ -230,21 +228,60 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
     }
 
 
-def _add_root_layout(fs: Dict[str, dict], install_epoch: int) -> None:
+def _service_rss(command: str, total_mib: int, rng: random.Random) -> int:
+    """Choose a bounded resident footprint for a simulated process class."""
+    name = command.split(maxsplit=1)[0].rsplit("/", 1)[-1].rstrip(":")
+    if name in {"postgres", "mysqld", "mariadbd", "dockerd", "containerd"}:
+        bounds = (48, 180)
+    elif name in {"node", "java", "redis-server", "Xorg"}:
+        bounds = (24, 96)
+    elif name in {"nginx", "apache2", "smbd", "php-fpm"}:
+        bounds = (7, 30)
+    elif name in {"sshd", "systemd", "init"}:
+        bounds = (5, 16)
+    else:
+        bounds = (2, 10)
+    return min(rng.randint(bounds[0] * 1024, bounds[1] * 1024), total_mib * 128)
+
+
+def _add_root_layout(fs: Dict[str, dict], install_epoch: int, boot_epoch: int, seed: int) -> None:
     """Supply the Ubuntu base tree while preserving bundle-defined paths."""
     stamp = _iso(install_epoch)
     directories = (
         "/", "/boot", "/dev", "/etc", "/home", "/lib32", "/lib64", "/libx32",
         "/lost+found", "/media", "/mnt", "/opt", "/proc", "/root", "/run",
         "/snap", "/srv", "/sys", "/tmp", "/usr", "/usr/bin", "/usr/lib",
-        "/usr/sbin", "/var",
+        "/usr/sbin", "/usr/libexec", "/usr/local", "/usr/local/bin", "/usr/share", "/usr/include",
+        "/usr/src", "/var", "/var/backups", "/var/cache", "/var/lib", "/var/local", "/var/log",
+        "/var/mail", "/var/opt", "/var/spool", "/var/tmp", "/boot/efi", "/dev/shm",
+        "/etc/apt", "/etc/alternatives", "/etc/cron.d", "/etc/cron.daily", "/etc/default",
+        "/etc/dpkg", "/etc/init.d", "/etc/logrotate.d", "/etc/modprobe.d", "/etc/netplan",
+        "/etc/pam.d", "/etc/profile.d", "/etc/security", "/etc/skel", "/etc/ssh",
+        "/etc/ssl", "/etc/systemd", "/etc/sysctl.d", "/etc/update-motd.d", "/etc/xdg",
     )
+    rng = random.Random(f"{seed}:root-layout")
+    optional = ("/etc/vim", "/etc/multipath", "/usr/games", "/usr/lib32",
+                "/var/crash", "/var/lib/misc", "/etc/opt")
+    directories += tuple(directory for directory in optional if rng.getrandbits(1))
+    boot_paths = {"/proc", "/sys", "/dev", "/run", "/dev/shm"}
     modes = {"/tmp": "1777", "/root": "0700", "/lost+found": "0700",
              "/proc": "0555", "/sys": "0555"}
     for path in directories:
+        modified = boot_epoch if path in boot_paths else rng.randint(install_epoch, max(install_epoch, boot_epoch))
         fs.setdefault(path, {"type": "directory", "owner": "root", "group": "root",
                              "permissions": modes.get(path, "0755"),
-                             "created": stamp, "modified": stamp})
+                             "created": stamp, "modified": _iso(modified)})
+    etc_files = (
+        "adduser.conf", "bash.bashrc", "debconf.conf", "debian_version", "deluser.conf",
+        "environment", "fstab", "gai.conf", "host.conf", "issue", "issue.net", "ld.so.conf",
+        "login.defs", "lsb-release", "machine-id", "mime.types", "modules", "networks",
+        "nsswitch.conf", "profile", "protocols", "resolv.conf", "services", "shells",
+        "sysctl.conf", "timezone",
+    )
+    for name in etc_files:
+        fs.setdefault(f"/etc/{name}", {"type": "file", "owner": "root", "group": "root",
+                                      "permissions": "0644", "created": stamp, "modified": stamp,
+                                      "size_bytes": 0, "content": ""})
     for name in ("bin", "lib", "sbin"):
         target = f"usr/{name}"
         fs.setdefault(f"/{name}", {"type": "symlink", "owner": "root", "group": "root",
@@ -320,6 +357,12 @@ def _build_children(fs: Dict[str, dict]) -> None:
     for entry in fs.values():
         if entry.get("type") == "directory":
             entry["children"] = sorted(set(entry["children"]))
+    for path, entry in fs.items():
+        if entry["type"] == "directory":
+            entry["link_count"] = 2 + sum(
+                fs[f"{path.rstrip('/')}/{name}"]["type"] == "directory"
+                for name in entry["children"]
+            )
 
 
 def fakefs_from_bundle(bundle: PersonaBundle, now_epoch: int | None = None) -> FakeFS:
