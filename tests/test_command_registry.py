@@ -43,9 +43,7 @@ ALIASES = {
     "ll": "ls",
     "dir": "ls",
     # P4b: ss now has its own bundle-sourced handler (no longer a netstat alias).
-    "export": "env",
     "set": "env",
-    "type": "which",
     "command": "which",
 }
 

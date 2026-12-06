@@ -397,15 +397,7 @@ class ResponseEngine:
         if parsed.is_chained:
             response, source = await self._handle_chained(parsed, session)
         else:
-            response, source = await self._dispatch_single(parsed, session)
-
-            if parsed.is_piped:
-                response = self._apply_pipe(response, parsed.pipe_target or "")
-
-            if parsed.redirects:
-                response = self._apply_redirect(
-                    response, parsed.redirects, session,
-                )
+            response, source = await self._handle_segment(parsed, session)
 
         await apply_timing_jitter(source, parsed.binary)
 
@@ -442,6 +434,15 @@ class ResponseEngine:
         """Dispatch a single (non-chained) command."""
         binary = parsed.subcommand if parsed.binary in ("sudo", "su") else parsed.binary
 
+        if parsed.binary == "sleep":
+            from dictionary.pure_commands import sleep_duration
+            try:
+                seconds = sleep_duration(parsed.operands)
+            except ValueError as error:
+                return str(error), "error"
+            await asyncio.sleep(seconds)
+            return "", "fast_path"
+
         handler = lookup(parsed.binary)
         if handler is not None:
             try:
@@ -466,6 +467,22 @@ class ResponseEngine:
 
         return raw_response, source
 
+    async def _handle_segment(
+        self, parsed: ParsedCommand, session: SessionProtocol,
+    ) -> Tuple[str, str]:
+        """Run a native segment, including its simulated pipeline and writes."""
+        response, source = await self._dispatch_single(parsed, session)
+        if parsed.is_piped:
+            from honeypot.l1_identity import pipeline_stages
+            for stage in pipeline_stages(parsed.pipe_target or ""):
+                target = parse_command(stage)
+                response = self._apply_pipe(response, stage)
+                if target.redirects:
+                    response = self._apply_redirect(response, target.redirects, session)
+        if parsed.redirects:
+            response = self._apply_redirect(response, parsed.redirects, session)
+        return response, source
+
     async def _handle_chained(
         self,
         parsed: ParsedCommand,
@@ -475,11 +492,20 @@ class ResponseEngine:
         outputs: List[str] = []
         sources: List[str] = []
 
+        last_ok = True
+        end = 0
         for sub_raw in parsed.chained_commands:
+            start = parsed.raw.find(sub_raw, end)
+            separator = parsed.raw[end:start].strip() if start >= 0 else ""
+            end = start + len(sub_raw) if start >= 0 else end
+            if (separator == "&&" and not last_ok) or (separator == "||" and last_ok):
+                continue
             sub_parsed = parse_command(sub_raw)
             if not sub_parsed.binary:
                 continue
-            resp, src = await self._dispatch_single(sub_parsed, session)
+            resp, src = await self._handle_segment(sub_parsed, session)
+            from dictionary.pure_commands import command_success
+            last_ok = command_success(sub_parsed, session, self._fakefs, src, resp)
             outputs.append(resp)
             sources.append(src)
 
@@ -498,6 +524,10 @@ class ResponseEngine:
         cmd = pipe_parts[0]
         args = pipe_parts[1:]
         lines = output.splitlines()
+        from dictionary.pure_commands import transform_stream
+        if cmd in {"cut", "tr", "rev"}:
+            target = parse_command(pipe_cmd)
+            return transform_stream(cmd, target.operands, output)
 
         if cmd == "head":
             n = 10

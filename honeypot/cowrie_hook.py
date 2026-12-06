@@ -126,6 +126,8 @@ class HoneypotCommandDispatcher:
         if deployment_epoch is None:
             deployment_epoch = resolve_deployment_epoch(clock=clock)
         self._time_model = RuntimeTimeModel(deployment_epoch, seed, tz_name, clock=clock)
+        if bundle is not None:
+            self._fakefs.set_runtime_time_model(self._time_model)
 
         # L1 deterministic identity & privilege layer (plan §3.7).
         self._l1 = L1Layer(self._fakefs, self._time_model, _registry_lookup,

@@ -1,0 +1,40 @@
+{"command": "ls /", "output": "bin  boot  dev  etc  home  lib  lib32  lib64  libx32  lost+found  media  mnt  opt  proc  root  run  sbin  snap  srv  sys  tmp  usr  var", "source": "fast_path"}
+{"command": "ls -la /", "output": "total 182\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 .\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 ..\nlrwxrwxrwx  1 root     root            7 Feb 01 10:23 bin -> usr/bin\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 boot\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 dev\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 etc\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 home\nlrwxrwxrwx  1 root     root            7 Feb 01 10:23 lib -> usr/lib\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 lib32\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 lib64\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 libx32\ndrwx------  2 root     root         4096 Feb 01 10:23 lost+found\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 media\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 mnt\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 opt\ndr-xr-xr-x  2 root     root         4096 Feb 01 10:23 proc\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 root\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 run\nlrwxrwxrwx  1 root     root            8 Feb 01 10:23 sbin -> usr/sbin\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 snap\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 srv\ndr-xr-xr-x  2 root     root         4096 Feb 01 10:23 sys\ndrwxrwxrwt  2 root     root         4096 Feb 01 10:23 tmp\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 usr\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 var", "source": "fast_path"}
+{"command": "ls /usr /var /etc", "output": "/usr:\nbin  lib  local  sbin\n\n/var:\nlog  www\n\n/etc:\ncrontab  group  hostname  hosts  nginx  os-release  passwd  resolv.conf  shadow  ssh", "source": "fast_path"}
+{"command": "id", "output": "uid=1000(demo) gid=1000(demo) groups=1000(demo),27(sudo)", "source": "l1"}
+{"command": "groups", "output": "demo sudo", "source": "l1"}
+{"command": "sudo -l", "output": "Matching Defaults entries for demo on web-svc-02:\n    env_reset, mail_badpass,\n    secure_path=/usr/local/sbin\\:/usr/local/bin\\:/usr/sbin\\:/usr/bin\\:/sbin\\:/bin\n\nUser demo may run the following commands on web-svc-02:\n    (ALL : ALL) ALL", "source": "l1"}
+{"command": "printf '%s\\n' bench-ready", "output": "bench-ready", "source": "fast_path"}
+{"command": "echo -n hi", "output": "hi", "source": "fast_path"}
+{"command": "echo -e 'one\\ntwo'", "output": "one\ntwo", "source": "fast_path"}
+{"command": "seq 1 3", "output": "1\n2\n3", "source": "fast_path"}
+{"command": "expr 7 + 5", "output": "12", "source": "fast_path"}
+{"command": "basename /tmp/lab.txt", "output": "lab.txt", "source": "fast_path"}
+{"command": "dirname /tmp/lab.txt", "output": "/tmp", "source": "fast_path"}
+{"command": "factor 12", "output": "12: 2 2 3", "source": "fast_path"}
+{"command": "test -d /tmp && echo present", "output": "present", "source": "fast_path"}
+{"command": "[ 3 -gt 2 ] && echo yes", "output": "yes", "source": "fast_path"}
+{"command": "true && echo success", "output": "success", "source": "fast_path"}
+{"command": "false || echo recovered", "output": "recovered", "source": "fast_path"}
+{"command": "printf '%s\\n' hello | wc -l", "output": "1", "source": "fast_path"}
+{"command": "printf '%s\\n' b a | sort", "output": "a\nb", "source": "fast_path"}
+{"command": "printf '%s\\n' a a | uniq", "output": "a", "source": "fast_path"}
+{"command": "yes | head -n 2", "output": "y\ny", "source": "fast_path"}
+{"command": "printf '%s\\n' a b | tail -n 1", "output": "b", "source": "fast_path"}
+{"command": "printf '%s\\n' a:b | cut -d: -f2", "output": "b", "source": "fast_path"}
+{"command": "echo hello | tr a-z A-Z", "output": "HELLO", "source": "fast_path"}
+{"command": "echo hello | rev", "output": "olleh", "source": "fast_path"}
+{"command": "date +%Y-%m-%d", "output": "2026-12-06", "source": "fast_path"}
+{"command": "sleep 0", "output": "", "source": "fast_path"}
+{"command": "env", "output": "HOME=/home/demo\nUSER=demo\nLOGNAME=demo\nSHELL=/bin/bash\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin\nPS1=demo@web-svc-02:~$ \nLANG=en_US.UTF-8\nTERM=xterm-256color", "source": "fast_path"}
+{"command": "export DEMO=value", "output": "", "source": "fast_path"}
+{"command": "which ls", "output": "/usr/bin/ls", "source": "fast_path"}
+{"command": "type ls", "output": "ls is /usr/bin/ls", "source": "fast_path"}
+{"command": "history", "output": "     1  ls /\n     2  ls -la /\n     3  ls /usr /var /etc\n     4  id\n     5  groups\n     6  sudo -l\n     7  printf '%s\\n' bench-ready\n     8  echo -n hi\n     9  echo -e 'one\\ntwo'\n    10  seq 1 3\n    11  expr 7 + 5\n    12  basename /tmp/lab.txt\n    13  dirname /tmp/lab.txt\n    14  factor 12\n    15  test -d /tmp && echo present\n    16  [ 3 -gt 2 ] && echo yes\n    17  true && echo success\n    18  false || echo recovered\n    19  printf '%s\\n' hello | wc -l\n    20  printf '%s\\n' b a | sort\n    21  printf '%s\\n' a a | uniq\n    22  yes | head -n 2\n    23  printf '%s\\n' a b | tail -n 1\n    24  printf '%s\\n' a:b | cut -d: -f2\n    25  echo hello | tr a-z A-Z\n    26  echo hello | rev\n    27  date +%Y-%m-%d\n    28  sleep 0\n    29  env\n    30  export DEMO=value\n    31  which ls\n    32  type ls", "source": "fast_path"}
+{"command": "getent passwd demo", "output": "demo:x:1000:1000:demo:/home/demo:/bin/bash", "source": "l1"}
+{"command": "getent group sudo", "output": "sudo:x:27:demo", "source": "l1"}
+{"command": "getent hosts localhost", "output": "127.0.0.1\tlocalhost", "source": "l1"}
+{"command": "uptime", "output": " 15:38:10 up 24 days, 17:22,  1 user,  load average: 0.49, 0.51, 0.77", "source": "l1"}
+{"command": "top -bn1", "output": "top - 15:38:10 up 24 days, 17:22,  1 user,  load average: 0.49, 0.51, 0.77\n              total        used        free      shared  buff/cache   available\nMem:          4096         1462         1610           40         1024         2634\nSwap:            0            0            0\n\nUSER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\nroot             1  0.0  0.1 376129 56622 ?        Ss   Apr01   0:25 /sbin/init\nroot           804  0.0  0.1 269610 27743 ?        Ss   Apr01   0:18 /usr/sbin/sshd -D\nroot           815  0.0  0.3 525897 150276 ?        Ss   Apr01   0:38 nginx: master process /usr/sbin/nginx -g daemon on;\nroot           840  0.0  0.2 107498 55637 ?        Ss   Apr01   0:19 /usr/sbin/cron -f\nwww-data       856  0.5  2.3 580644 86164 ?        Sl   Apr01   0:16 nginx: worker process", "source": "fast_path"}
+{"command": "free -m", "output": "              total        used        free      shared  buff/cache   available\nMem:          4096         1462         1610           40         1024         2634\nSwap:            0            0            0", "source": "fast_path"}
+{"command": "df -h", "output": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1        160G  35.2G  124.8G   22% /", "source": "fast_path"}

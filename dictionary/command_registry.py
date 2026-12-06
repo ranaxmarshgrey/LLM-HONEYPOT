@@ -25,6 +25,8 @@ from dictionary.command_handlers import (
     handle_dpkg,
     handle_echo,
     handle_env,
+    handle_export,
+    handle_getent,
     handle_file,
     handle_find,
     handle_free,
@@ -59,6 +61,8 @@ from dictionary.command_handlers import (
     handle_sudo,
     handle_systemctl,
     handle_tail,
+    handle_top,
+    handle_type,
     handle_touch,
     handle_uname,
     handle_uptime,
@@ -66,6 +70,11 @@ from dictionary.command_handlers import (
     handle_wget,
     handle_which,
     handle_whoami,
+)
+
+from dictionary.pure_commands import (
+    ARGUMENT_UTILITIES, STREAM_COMMANDS, handle_argument_utility,
+    handle_empty, handle_stream_utility, handle_yes,
 )
 
 if TYPE_CHECKING:
@@ -97,6 +106,7 @@ COMMAND_HANDLERS: Dict[str, HandlerFunc] = {
     "uptime": handle_uptime,
     "df": handle_df,
     "free": handle_free,
+    "top": handle_top,
 
     # Tier 2 — 20 additional commands
     "find": handle_find,
@@ -105,6 +115,7 @@ COMMAND_HANDLERS: Dict[str, HandlerFunc] = {
     "w": handle_w,
     "last": handle_last,
     "groups": handle_groups,
+    "getent": handle_getent,
     "sudo": handle_sudo,
     "su": handle_su,
     "ssh": handle_ssh,
@@ -143,12 +154,17 @@ COMMAND_HANDLERS: Dict[str, HandlerFunc] = {
     "crontab": handle_crontab,
     "ss": handle_ss,
 
+    **dict.fromkeys(ARGUMENT_UTILITIES, handle_argument_utility),
+    **dict.fromkeys(sorted(STREAM_COMMANDS - {"head", "tail"}), handle_stream_utility),
+    **dict.fromkeys(("true", "false", "test", "[", "sleep"), handle_empty),
+    "yes": handle_yes,
+
     # Aliases
     "ll": handle_ls,
     "dir": handle_ls,
-    "export": handle_env,
+    "export": handle_export,
     "set": handle_env,
-    "type": handle_which,
+    "type": handle_type,
     "command": handle_which,
 }
 

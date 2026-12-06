@@ -22,7 +22,7 @@ from honeypot.command_parser import parse_command
 
 # Binaries that are always L1.
 L1_BINARIES = {
-    "uname", "hostname", "id", "whoami", "groups", "w", "uptime",
+    "uname", "hostname", "id", "whoami", "groups", "getent", "w", "uptime",
     "sudo", "passwd", "ifconfig", "ip",
 }
 # File-reading binaries become L1 when they touch a sensitive path.
@@ -321,6 +321,9 @@ class L1Layer:
     def _apply_filter(self, text: str, stage: str) -> str:
         binary, args = _effective_binary(stage)
         lines = text.split("\n") if text else []
+        if binary in {"cut", "tr", "rev"}:
+            from dictionary.pure_commands import transform_stream
+            return transform_stream(binary, args, text)
         if binary == "head":
             n = _num_arg(args, 10)
             return "\n".join(lines[:n])

@@ -22,6 +22,7 @@ import inspect
 import re
 from typing import Awaitable, Callable, Optional, Tuple
 
+from dictionary.pure_commands import PURE_COMMANDS
 from honeypot.command_parser import parse_command
 from honeypot.l1_identity import is_l1_line
 from persona.validator import GIVEAWAY_TERMS
@@ -135,6 +136,8 @@ class L4Layer:
         """
         norm = normalize_command(raw)
         family = command_family(raw)
+        if family.rsplit("/", 1)[-1] in PURE_COMMANDS:
+            return self._fallback(raw), "fallback"
 
         # 1. canonical cache (deployment-wide, pre-warmed only). Bound to the
         #    bundle content_hash; keyed by command+cwd+read-set hash so an

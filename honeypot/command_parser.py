@@ -25,6 +25,7 @@ class ParsedCommand:
     raw: str
     binary: str = ""
     args: List[str] = field(default_factory=list)
+    operands: List[str] = field(default_factory=list)
     flags: List[str] = field(default_factory=list)
     redirects: List[str] = field(default_factory=list)
     is_piped: bool = False
@@ -239,6 +240,8 @@ def parse_command(raw: str, env: Optional[Dict[str, str]] = None) -> ParsedComma
             rest = rest[sub_start + 1:]
         else:
             rest = []
+
+    result.operands = rest
 
     # ---- flags vs args ----
     for tok in rest:

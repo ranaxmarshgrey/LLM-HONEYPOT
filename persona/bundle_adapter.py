@@ -176,6 +176,7 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
             "size_bytes": len(resolv.encode("utf-8")), "content": resolv,
         }
 
+    _add_root_layout(fs, tm.install_epoch)
     _ensure_identity_files(fs, system, users, now_epoch)
     _ensure_parent_dirs(fs, now_epoch)
     _build_children(fs)
@@ -229,6 +230,28 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
     }
 
 
+def _add_root_layout(fs: Dict[str, dict], install_epoch: int) -> None:
+    """Supply the Ubuntu base tree while preserving bundle-defined paths."""
+    stamp = _iso(install_epoch)
+    directories = (
+        "/", "/boot", "/dev", "/etc", "/home", "/lib32", "/lib64", "/libx32",
+        "/lost+found", "/media", "/mnt", "/opt", "/proc", "/root", "/run",
+        "/snap", "/srv", "/sys", "/tmp", "/usr", "/usr/bin", "/usr/lib",
+        "/usr/sbin", "/var",
+    )
+    modes = {"/tmp": "1777", "/root": "0700", "/lost+found": "0700",
+             "/proc": "0555", "/sys": "0555"}
+    for path in directories:
+        fs.setdefault(path, {"type": "directory", "owner": "root", "group": "root",
+                             "permissions": modes.get(path, "0755"),
+                             "created": stamp, "modified": stamp})
+    for name in ("bin", "lib", "sbin"):
+        target = f"usr/{name}"
+        fs.setdefault(f"/{name}", {"type": "symlink", "owner": "root", "group": "root",
+                                   "permissions": "0777", "created": stamp, "modified": stamp,
+                                   "size_bytes": len(target), "link_target": target})
+
+
 def _ensure_identity_files(fs: Dict[str, dict], system: dict, users: List[dict], now_epoch: int) -> None:
     """Guarantee /etc/{hostname,hosts,passwd,group,shadow} for legacy Rules 4 & 8."""
     hn = system["hostname"]
@@ -249,8 +272,23 @@ def _ensure_identity_files(fs: Dict[str, dict], system: dict, users: List[dict],
         put("/etc/passwd", "".join(
             f"{u['username']}:x:{u['uid']}:{u['gid']}:{u['username']}:{u['home']}:{u['shell']}\n"
             for u in users))
-    if not fs.get("/etc/group", {}).get("content"):
-        put("/etc/group", "".join(f"{u['username']}:x:{u['gid']}:\n" for u in users))
+    group_ids = {"adm": 4, "sudo": 27}
+    group_ids.update({u["username"]: u["gid"] for u in users})
+    for line in (fs.get("/etc/group", {}).get("content") or "").splitlines():
+        fields = line.split(":")
+        if len(fields) == 4 and fields[2].isdecimal():
+            group_ids.setdefault(fields[0], int(fields[2]))
+    members = {name: [] for name in group_ids}
+    for u in users:
+        for group in u["groups"]:
+            if group not in group_ids:
+                gid = next(gid for gid in range(100, 65534) if gid not in group_ids.values())
+                group_ids[group] = gid
+                members[group] = []
+            if group_ids[group] != u["gid"]:
+                members[group].append(u["username"])
+    put("/etc/group", "".join(f"{group}:x:{gid}:{','.join(members[group])}\n"
+                               for group, gid in group_ids.items()))
     if not fs.get("/etc/shadow", {}).get("content"):
         put("/etc/shadow", "".join(
             f"{u['username']}:{u['password_hash']}:{now_epoch // 86400}:0:99999:7:::\n"

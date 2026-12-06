@@ -85,6 +85,13 @@ def _expand_vars(text: str, session: SessionProtocol, fakefs: FakeFS) -> str:
 
 def handle_ls(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
     """Simulate ``ls`` with flag support and overlay awareness."""
+    if len(cmd.args) > 1:
+        listings = []
+        for target in cmd.args:
+            from dataclasses import replace
+            individual = replace(cmd, args=[target])
+            listings.append(f"{target}:\n{handle_ls(fakefs, session, individual)}")
+        return "\n\n".join(listings)
     path = cmd.args[0] if cmd.args else session.current_directory
     path = _resolve(fakefs, session, path)
     overlay = session.overlay
@@ -97,6 +104,9 @@ def handle_ls(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> s
     show_hidden = any(f in flag_str for f in ("-a", "-la", "-al", "-lah", "-alh"))
     long_fmt = any(f in flag_str for f in ("-l", "-la", "-al", "-lah", "-alh", "-ls"))
 
+    canonical = fakefs.persona.filesystem.get(path)
+    if canonical is not None and canonical.type == "symlink" and path not in overlay.entries:
+        path = fakefs.resolve_path(path.rpartition("/")[0] or "/", canonical.link_target or "")
     if overlay.is_file(path, fakefs):
         name = path.rsplit("/", 1)[-1]
         if not long_fmt:
@@ -216,6 +226,28 @@ def handle_hostname(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand
     return sys_info["hostname"]
 
 
+def handle_getent(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
+    """Query the simulated passwd, group or hosts database."""
+    if not cmd.args:
+        return "getent: wrong number of arguments"
+    database, *keys = cmd.args
+    sources = {"passwd": "/etc/passwd", "group": "/etc/group", "hosts": "/etc/hosts"}
+    if database not in sources:
+        return f"Unknown database: {database}"
+    rows = fakefs.get_file_content(sources[database]).splitlines()
+    if not keys:
+        return "\n".join(rows)
+    matches = []
+    for key in keys:
+        if database == "hosts":
+            matches.extend(line for line in rows if key in line.split("#", 1)[0].split())
+        else:
+            matches.extend(line for line in rows
+                           if (fields := line.split(":")) and len(fields) > 2
+                           and key in (fields[0], fields[2]))
+    return "\n".join(matches)
+
+
 def handle_cat(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
     """Simulate ``cat`` — read from overlay first, then FakeFS."""
     if not cmd.args:
@@ -252,10 +284,19 @@ def handle_echo(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) ->
     Uses parsed args (which exclude redirects) so that
     ``echo hello > file`` echoes ``hello``, not ``hello > file``.
     """
+    if cmd.operands and re.fullmatch(r"-[neE]+", cmd.operands[0]):
+        from dictionary.pure_commands import escape_output
+        options = []
+        args = list(cmd.operands)
+        while args and re.fullmatch(r"-[neE]+", args[0]):
+            options.extend(args.pop(0)[1:])
+        text = _expand_vars(" ".join(args), session, fakefs)
+        last_escape_option = next((option for option in reversed(options) if option in "eE"), "E")
+        return escape_output(text).removesuffix("\n") if last_escape_option == "e" else text
     if not cmd.args and not cmd.flags:
         return ""
-    if cmd.redirects:
-        text = " ".join(cmd.args)
+    if cmd.redirects or cmd.is_piped:
+        text = " ".join(cmd.operands)
     else:
         raw_tail = cmd.raw.strip()
         if raw_tail.startswith("echo "):
@@ -382,8 +423,15 @@ def handle_cd(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> s
 
 def handle_date(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
     """Simulate ``date`` — use the persona's timezone."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     tz_name = fakefs.get_system_info().get("timezone", "UTC")
-    now = datetime.now(tz=timezone.utc)
+    try:
+        zone = ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        zone = timezone.utc
+    now = datetime.now(tz=zone)
+    if cmd.args and cmd.args[0].startswith("+"):
+        return now.strftime(cmd.args[0][1:])
     return now.strftime("%a %b %d %H:%M:%S") + f" {tz_name} " + now.strftime("%Y")
 
 
@@ -397,6 +445,11 @@ def handle_df(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> s
 
 def handle_free(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
     return fakefs.get_memory_usage()
+
+
+def handle_top(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
+    """Render one simulated process and resource snapshot."""
+    return fakefs.get_top_snapshot()
 
 
 # ---------------------------------------------------------------------------
@@ -508,6 +561,38 @@ def handle_grep(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) ->
     return "\n".join(output_lines)
 
 
+def handle_export(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
+    """Update the simulated session environment or list its exported variables."""
+    if not cmd.args:
+        return "\n".join(f'declare -x {name}="{value}"'
+                         for name, value in sorted(session.environment.items()))
+    for item in cmd.args:
+        name, sep, value = item.partition("=")
+        if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", name):
+            return f"bash: export: {item}: not a valid identifier"
+        if sep:
+            session.environment[name] = _expand_vars(value, session, fakefs)
+    return ""
+
+
+def handle_type(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
+    """Describe simulated command resolution."""
+    from dataclasses import replace
+    builtins = {"echo", "printf", "test", "[", "true", "false", "export",
+                "type", "history", "cd", "pwd"}
+    lines = []
+    for name in cmd.args:
+        if name in builtins:
+            lines.append("builtin" if "-t" in cmd.flags else f"{name} is a shell builtin")
+            continue
+        location = handle_which(fakefs, session, replace(cmd, args=[name]))
+        if location.startswith("/"):
+            lines.append("file" if "-t" in cmd.flags else f"{name} is {location}")
+        else:
+            lines.append(f"bash: type: {name}: not found")
+    return "\n".join(lines)
+
+
 def handle_which(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
     """Simulate ``which`` — return plausible binary paths."""
     if not cmd.args:
@@ -588,7 +673,8 @@ def handle_groups(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) 
     user = fakefs.get_user(target)
     if user is None:
         return f"groups: '{target}': no such user"
-    return f"{target} : {' '.join(user.groups)}"
+    names = " ".join(name for _, name in fakefs.get_user_groups(target))
+    return f"{target} : {names}" if cmd.args else names
 
 
 def _user_can_sudo(fakefs: FakeFS, username: str) -> bool:

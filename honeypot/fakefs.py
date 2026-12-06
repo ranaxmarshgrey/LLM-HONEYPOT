@@ -112,6 +112,7 @@ class FileEntry(BaseModel):
     size_bytes: Optional[int] = None
     content: Optional[str] = None
     children: Optional[List[str]] = None
+    link_target: Optional[str] = None
 
 
 class DiskInfo(BaseModel):
@@ -555,22 +556,42 @@ class FakeFS:
         now_str = datetime.now(tz=timezone.utc).strftime("%H:%M:%S")
         return f" {now_str} {up_str},  {user_count} user,  load average: {load}"
 
+    def set_runtime_time_model(self, model) -> None:
+        """Use the deployment clock for bundle-backed resource snapshots."""
+        self._runtime_time_model = model
+
+    def _runtime_load(self) -> float:
+        model = getattr(self, "_runtime_time_model", None)
+        return model.load_average()[0] if model is not None else 0.0
+
+    def get_top_snapshot(self) -> str:
+        """Return a finite process and resource snapshot for simulated top."""
+        model = getattr(self, "_runtime_time_model", None)
+        header = f"top -{model.uptime_string() if model else self.get_uptime_string()}"
+        return "\n".join((header, self.get_memory_usage(), "", self.get_process_list()))
+
     def get_disk_usage(self) -> str:
         """Simulate ``df -h`` output."""
         d = self._persona.disk
+        model = getattr(self, "_runtime_time_model", None)
+        elapsed_days = max(0.0, (model.now_epoch() - model.deployment_epoch) / 86400) if model else 0
+        growth = min(d.available_gb * 0.1, elapsed_days * 0.025)
+        used, available = d.used_gb + growth, d.available_gb - growth
+        percent = int(used / d.total_gb * 100) if growth and d.total_gb else d.use_percent
         return (
             "Filesystem      Size  Used Avail Use% Mounted on\n"
-            f"{d.filesystem:<15s} {d.total_gb:>4.0f}G  {d.used_gb:>4.1f}G  "
-            f"{d.available_gb:>5.1f}G  {d.use_percent:>3d}% {d.mount}"
+            f"{d.filesystem:<15s} {d.total_gb:>4.0f}G  {used:>4.1f}G  "
+            f"{available:>5.1f}G  {percent:>3d}% {d.mount}"
         )
 
     def get_memory_usage(self) -> str:
         """Simulate ``free -m`` output."""
         m = self._persona.memory
+        delta = min(m.free_mb, int(m.total_mb * self._runtime_load() * 0.015))
         return (
             "              total        used        free      shared  buff/cache   available\n"
-            f"Mem:    {m.total_mb:>10d}   {m.used_mb:>10d}   {m.free_mb:>10d}   "
-            f"{m.shared_mb:>10d}   {m.buff_cache_mb:>10d}   {m.available_mb:>10d}\n"
+            f"Mem:    {m.total_mb:>10d}   {m.used_mb + delta:>10d}   {m.free_mb - delta:>10d}   "
+            f"{m.shared_mb:>10d}   {m.buff_cache_mb:>10d}   {max(0, m.available_mb - delta):>10d}\n"
             f"Swap:   {0:>10d}   {0:>10d}   {0:>10d}"
         )
 
@@ -627,8 +648,27 @@ class FakeFS:
         u = self.get_user(username)
         if u is None:
             return f"id: '{username}': no such user"
-        groups_str = ",".join(f"{g}" for g in u.groups)
-        return f"uid={u.uid}({u.username}) gid={u.gid}({u.username}) groups={u.gid}({u.username}),{groups_str}"
+        groups = self.get_user_groups(username)
+        primary = groups[0][1]
+        groups_str = ",".join(f"{gid}({name})" for gid, name in groups)
+        return f"uid={u.uid}({u.username}) gid={u.gid}({primary}) groups={groups_str}"
+
+    def get_user_groups(self, username: str) -> List[tuple[int, str]]:
+        """Return primary and supplementary groups using the simulated group database."""
+        user = self.get_user(username)
+        if user is None:
+            return []
+        database = {}
+        group_file = self._persona.filesystem.get("/etc/group")
+        for line in ((group_file.content or "") if group_file else "").splitlines():
+            parts = line.split(":")
+            if len(parts) == 4 and parts[2].isdecimal():
+                database[parts[0]] = int(parts[2])
+        primary = next((name for name in user.groups if database.get(name) == user.gid), username)
+        groups = [(user.gid, primary)]
+        groups.extend((database[name], name) for name in dict.fromkeys(user.groups)
+                      if name in database and database[name] != user.gid)
+        return groups
 
     def get_whoami(self, username: str) -> str:
         """Simulate ``whoami`` output."""
@@ -725,6 +765,9 @@ class FakeFS:
 
     def _format_long_line(self, name: str, entry: FileEntry) -> str:
         perm = self._perm_string(entry.permissions, entry.type == "directory")
+        if entry.type == "symlink":
+            perm = "l" + perm[1:]
+            name = f"{name} -> {entry.link_target}"
         nlinks = 2 if entry.type == "directory" else 1
         size = entry.size_bytes if entry.size_bytes is not None else 4096
         mod = entry.modified

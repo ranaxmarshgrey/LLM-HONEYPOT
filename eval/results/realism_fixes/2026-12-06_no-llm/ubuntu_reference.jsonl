@@ -1,0 +1,8 @@
+{"command": "printf '%s\\n' bench-ready", "ubuntu_stdout": "bench-ready", "simulated_stdout": "bench-ready", "match": true}
+{"command": "seq 1 3", "ubuntu_stdout": "1\n2\n3", "simulated_stdout": "1\n2\n3", "match": true}
+{"command": "expr 7 + 5", "ubuntu_stdout": "12", "simulated_stdout": "12", "match": true}
+{"command": "basename /tmp/lab.txt", "ubuntu_stdout": "lab.txt", "simulated_stdout": "lab.txt", "match": true}
+{"command": "dirname /tmp/lab.txt", "ubuntu_stdout": "/tmp", "simulated_stdout": "/tmp", "match": true}
+{"command": "factor 12", "ubuntu_stdout": "12: 2 2 3", "simulated_stdout": "12: 2 2 3", "match": true}
+{"command": "echo hello | tr a-z A-Z", "ubuntu_stdout": "HELLO", "simulated_stdout": "HELLO", "match": true}
+{"command": "echo hello | rev", "ubuntu_stdout": "olleh", "simulated_stdout": "olleh", "match": true}

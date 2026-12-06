@@ -1,0 +1,40 @@
+{"command": "ls /", "output": "etc  home  root  usr  var", "source": "fast_path"}
+{"command": "ls -la /", "output": "total 56\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 .\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 ..\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 etc\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 home\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 root\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 usr\ndrwxr-xr-x  2 root     root         4096 Feb 01 10:23 var", "source": "fast_path"}
+{"command": "ls /usr /var /etc", "output": "local", "source": "fast_path"}
+{"command": "id", "output": "uid=1000(demo) gid=1000(demo) groups=1000(demo),demo,sudo", "source": "l1"}
+{"command": "groups", "output": "demo : demo sudo", "source": "l1"}
+{"command": "sudo -l", "output": "Matching Defaults entries for demo on web-svc-02:\n    env_reset, mail_badpass,\n    secure_path=/usr/local/sbin\\:/usr/local/bin\\:/usr/sbin\\:/usr/bin\\:/sbin\\:/bin\n\nUser demo may run the following commands on web-svc-02:\n    (ALL : ALL) ALL", "source": "l1"}
+{"command": "printf '%s\\n' bench-ready", "output": "bash: printf: command not found", "source": "fallback"}
+{"command": "echo -n hi", "output": "-n hi", "source": "fast_path"}
+{"command": "echo -e 'one\\ntwo'", "output": "-e 'one\\ntwo'", "source": "fast_path"}
+{"command": "seq 1 3", "output": "bash: seq: command not found", "source": "fallback"}
+{"command": "expr 7 + 5", "output": "bash: expr: command not found", "source": "fallback"}
+{"command": "basename /tmp/lab.txt", "output": "bash: basename: command not found", "source": "fallback"}
+{"command": "dirname /tmp/lab.txt", "output": "bash: dirname: command not found", "source": "fallback"}
+{"command": "factor 12", "output": "bash: factor: command not found", "source": "fallback"}
+{"command": "test -d /tmp && echo present", "output": "bash: test: command not found\npresent", "source": "fallback"}
+{"command": "[ 3 -gt 2 ] && echo yes", "output": "bash: [: command not found\nyes", "source": "fallback"}
+{"command": "true && echo success", "output": "bash: true: command not found\nsuccess", "source": "fallback"}
+{"command": "false || echo recovered", "output": "bash: false: command not found\nrecovered", "source": "fallback"}
+{"command": "printf '%s\\n' hello | wc -l", "output": "1", "source": "fallback"}
+{"command": "printf '%s\\n' b a | sort", "output": "bash: printf: command not found", "source": "fallback"}
+{"command": "printf '%s\\n' a a | uniq", "output": "bash: printf: command not found", "source": "fallback"}
+{"command": "yes | head -n 2", "output": "bash: yes: command not found", "source": "fallback"}
+{"command": "printf '%s\\n' a b | tail -n 1", "output": "bash: printf: command not found", "source": "fallback"}
+{"command": "printf '%s\\n' a:b | cut -d: -f2", "output": "bash: printf: command not found", "source": "fallback"}
+{"command": "echo hello | tr a-z A-Z", "output": "hello | tr a-z A-Z", "source": "fast_path"}
+{"command": "echo hello | rev", "output": "hello | rev", "source": "fast_path"}
+{"command": "date +%Y-%m-%d", "output": "Sun Dec 06 15:38:12 UTC 2026", "source": "fast_path"}
+{"command": "sleep 0", "output": "bash: sleep: command not found", "source": "fallback"}
+{"command": "env", "output": "HOME=/home/demo\nUSER=demo\nLOGNAME=demo\nSHELL=/bin/bash\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin\nPS1=demo@web-svc-02:~$ \nLANG=en_US.UTF-8\nTERM=xterm-256color", "source": "fast_path"}
+{"command": "export DEMO=value", "output": "HOME=/home/demo\nUSER=demo\nLOGNAME=demo\nSHELL=/bin/bash\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin\nPS1=demo@web-svc-02:~$ \nLANG=en_US.UTF-8\nTERM=xterm-256color", "source": "fast_path"}
+{"command": "which ls", "output": "/usr/bin/ls", "source": "fast_path"}
+{"command": "type ls", "output": "/usr/bin/ls", "source": "fast_path"}
+{"command": "history", "output": "     1  ls /\n     2  ls -la /\n     3  ls /usr /var /etc\n     4  id\n     5  groups\n     6  sudo -l\n     7  printf '%s\\n' bench-ready\n     8  echo -n hi\n     9  echo -e 'one\\ntwo'\n    10  seq 1 3\n    11  expr 7 + 5\n    12  basename /tmp/lab.txt\n    13  dirname /tmp/lab.txt\n    14  factor 12\n    15  test -d /tmp && echo present\n    16  [ 3 -gt 2 ] && echo yes\n    17  true && echo success\n    18  false || echo recovered\n    19  printf '%s\\n' hello | wc -l\n    20  printf '%s\\n' b a | sort\n    21  printf '%s\\n' a a | uniq\n    22  yes | head -n 2\n    23  printf '%s\\n' a b | tail -n 1\n    24  printf '%s\\n' a:b | cut -d: -f2\n    25  echo hello | tr a-z A-Z\n    26  echo hello | rev\n    27  date +%Y-%m-%d\n    28  sleep 0\n    29  env\n    30  export DEMO=value\n    31  which ls\n    32  type ls", "source": "fast_path"}
+{"command": "getent passwd demo", "output": "bash: getent: command not found", "source": "fallback"}
+{"command": "getent group sudo", "output": "bash: getent: command not found", "source": "fallback"}
+{"command": "getent hosts localhost", "output": "bash: getent: command not found", "source": "fallback"}
+{"command": "uptime", "output": " 15:38:10 up 24 days,  0:00,  1 user,  load average: 0.37, 0.58, 0.71", "source": "l1"}
+{"command": "top -bn1", "output": "bash: top: command not found", "source": "fallback"}
+{"command": "free -m", "output": "              total        used        free      shared  buff/cache   available\nMem:          4096         1433         1639           40         1024         2663\nSwap:            0            0            0", "source": "fast_path"}
+{"command": "df -h", "output": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1        160G  35.2G  124.8G   22% /", "source": "fast_path"}

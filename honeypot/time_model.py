@@ -61,8 +61,10 @@ class RuntimeTimeModel:
     def __init__(self, deployment_epoch: int, seed: int, tz_name: str = "UTC",
                  clock: Callable[[], float] = time.time) -> None:
         self.deployment_epoch = int(deployment_epoch)
-        offset_days = random.Random(seed).randint(3, 40)
-        self.last_boot_epoch = self.deployment_epoch - offset_days * 86400
+        rng = random.Random(seed)
+        offset = rng.randint(3, 40) * 86400 + rng.randint(1, 1439) * 60
+        self.last_boot_epoch = self.deployment_epoch - offset
+        self._seed = seed
         self.tz_name = tz_name or "UTC"
         self._clock = clock
 
@@ -94,10 +96,17 @@ class RuntimeTimeModel:
         else:
             up = f"{hours:2d}:{mins:02d}"
         clock = self.now_local().strftime("%H:%M:%S")
-        # stable (seeded) load averages so repeated calls agree within a session
-        rng = random.Random(self.deployment_epoch)
-        la = ", ".join(f"{rng.uniform(0.0, 0.8):.2f}" for _ in range(3))
+        la = ", ".join(f"{value:.2f}" for value in self.load_average())
         return f" {clock} up {up},  1 user,  load average: {la}"
+
+    def load_average(self) -> tuple[float, float, float]:
+        """Return bounded load estimates that drift smoothly between time buckets."""
+        bucket, elapsed = divmod(max(0.0, self.now_epoch() - self.deployment_epoch), 300)
+        weight = elapsed / 300
+        left = random.Random(f"{self._seed}:{int(bucket)}")
+        right = random.Random(f"{self._seed}:{int(bucket) + 1}")
+        return tuple((1 - weight) * left.uniform(0.05, 0.8) + weight * right.uniform(0.05, 0.8)
+                     for _ in range(3))
 
     def date_string(self) -> str:
         """``date``-style output in the persona timezone."""
