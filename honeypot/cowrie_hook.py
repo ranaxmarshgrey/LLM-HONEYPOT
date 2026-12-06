@@ -47,6 +47,7 @@ from honeypot.state_store import StateStore, runtime_state_db_path
 from honeypot.threat_scorer import ThreatScorer
 from honeypot.time_model import RuntimeTimeModel, resolve_deployment_epoch
 from honeypot.trace import TraceRecorder
+from honeypot.attack.mapper import technique_ids
 
 logger = logging.getLogger(__name__)
 
@@ -93,8 +94,10 @@ class HoneypotCommandDispatcher:
         state_store: Optional[StateStore] = None,
         l4_llm=None,
         persistent: bool = False,
+        session_mode: str = "interactive",
     ) -> None:
         self._session_id = session_id
+        self._session_mode = session_mode
         self._attacker_ip = attacker_ip
         self._attacker_port = attacker_port
         self._bundle = bundle
@@ -361,6 +364,8 @@ class HoneypotCommandDispatcher:
             latency_ms=latency_ms,
             matched_patterns=list(decision.patterns_detected or []),
             l0_flags=l0_flags,
+            session_mode=self._session_mode,
+            attack_technique_ids=technique_ids(segments),
         )
 
         return response, source
@@ -434,6 +439,7 @@ def create_dispatcher(
     login_user: Optional[str] = None,
     bundle=None,
     runtime: bool = False,
+    session_mode: str = "interactive",
 ) -> HoneypotCommandDispatcher:
     """Factory: create a per-session dispatcher.
 
@@ -490,6 +496,7 @@ def create_dispatcher(
         bundle=bundle,
         l4_llm=l4_llm,
         persistent=runtime,
+        session_mode=session_mode,
     )
 
 

@@ -1,0 +1,10 @@
+{"command": "hostname", "technique_ids": ["T1082"]}
+{"command": "uname -s", "technique_ids": ["T1082"]}
+{"command": "whoami", "technique_ids": ["T1033"]}
+{"command": "id", "technique_ids": ["T1033"]}
+{"command": "ps aux", "technique_ids": ["T1057"]}
+{"command": "ss -tlnp", "technique_ids": ["T1049"]}
+{"command": "ip addr", "technique_ids": ["T1016"]}
+{"command": "ls /", "technique_ids": ["T1083"]}
+{"command": "getent passwd", "technique_ids": ["T1087"]}
+{"command": "echo ready", "technique_ids": []}

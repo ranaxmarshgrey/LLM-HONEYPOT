@@ -7,7 +7,7 @@ via ``HONEYPOT_TRACE_LOG`` or the ``trace_path`` argument). Fields:
     l1|dictionary|fakefs|overlay|llm), fs_paths_touched, overlay_write,
     latency_ms, matched_patterns, attack_technique_ids, session_label, ts
 
-``attack_technique_ids`` and ``session_label`` stay empty until P6.
+``attack_technique_ids`` and ``session_label`` are detection fields.
 """
 from __future__ import annotations
 
@@ -54,10 +54,13 @@ class TraceRecorder:
         latency_ms: int = 0,
         matched_patterns: Optional[List[str]] = None,
         l0_flags: Optional[List[str]] = None,
+        session_mode: str = "interactive",
+        attack_technique_ids: Optional[List[str]] = None,
     ) -> dict:
         record = {
             "ts": datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
             "session_id": session_id,
+            "session_mode": session_mode,
             "src_ip": src_ip,
             "seq": seq,
             "raw_cmd": raw_cmd,
@@ -68,7 +71,7 @@ class TraceRecorder:
             "latency_ms": latency_ms,
             "matched_patterns": matched_patterns or [],
             "l0_flags": l0_flags or [],
-            "attack_technique_ids": [],   # P6
+            "attack_technique_ids": attack_technique_ids or [],   # P6
             "session_label": "",          # P6
         }
         try:

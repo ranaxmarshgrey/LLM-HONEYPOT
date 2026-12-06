@@ -28,3 +28,15 @@ L1 conditional chains now respect the tested short-circuit behavior.
 - **12 matched before-and-after cases** and **27 matching Ubuntu utility fixtures**.
   See [A.1 capture](realism_fixes/2026-12-06_no-llm_a1/) and [before and after](realism_fixes/BEFORE_AFTER.md).
 - The utility comparisons cover the recorded command forms. History uses command-order comparison and the environment check uses an identical explicit fixture.
+
+## 2026-12-06 · Phase B checkpoint
+
+Standalone SSH exec channels dispatch through the simulated pipeline and
+record exec mode. Added the initial sourced ATT&CK annotation table.
+
+- **1,486 passed, 1 skipped** in the full suite.
+- Two non-PTY SSH fixtures passed, including the MOCK provider path. See
+  [exec fixture results](intel/2026-12-06_MOCK/).
+- See the [local defensive rule smoke test](intel/2026-12-06_no-llm/).
+- Live Cowrie exec routing, the rest of the rule and authentication coverage,
+  session classification, honeytokens and evaluation remain open.

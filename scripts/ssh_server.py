@@ -70,6 +70,7 @@ class HoneypotSSHServer(paramiko.ServerInterface):
     def __init__(self) -> None:
         self.event = threading.Event()
         self.username: str = ""
+        self.exec_command: bytes | None = None
 
     def check_channel_request(self, kind: str, chanid: int) -> int:
         if kind == "session":
@@ -89,6 +90,8 @@ class HoneypotSSHServer(paramiko.ServerInterface):
         return "password,publickey"
 
     def check_channel_shell_request(self, channel: paramiko.Channel) -> bool:
+        if self.event.is_set():
+            return False
         self.event.set()
         return True
 
@@ -98,6 +101,9 @@ class HoneypotSSHServer(paramiko.ServerInterface):
         return True
 
     def check_channel_exec_request(self, channel: paramiko.Channel, command: bytes) -> bool:
+        if self.event.is_set():
+            return False
+        self.exec_command = command
         self.event.set()
         return True
 
@@ -134,7 +140,7 @@ def _handle_connection(
 
     server.event.wait(10)
     if not server.event.is_set():
-        logger.warning("Client %s never requested a shell", attacker_ip)
+        logger.warning("Client %s never requested a shell or exec channel", attacker_ip)
         channel.close()
         transport.close()
         return
@@ -149,7 +155,23 @@ def _handle_connection(
         attacker_port=attacker_port,
         persona_name=persona_name,
         session_logger=sess_logger,
+        runtime=True,
+        session_mode="exec" if server.exec_command is not None else "interactive",
     )
+
+    if server.exec_command is not None:
+        try:
+            output, source = dispatcher.dispatch(server.exec_command.decode("utf-8", errors="replace"))
+            if output:
+                channel.sendall((output.rstrip("\n") + "\n").encode("utf-8"))
+            channel.send_exit_status(127 if source == "fallback" else 1 if source == "error" else 0)
+        finally:
+            dispatcher.close()
+            channel.close()
+            # Give the peer a bounded window to process channel EOF and close.
+            transport.join(timeout=1.0)
+            transport.close()
+        return
 
     hostname = dispatcher.fakefs.hostname
     kernel = dispatcher.fakefs.get_system_info().get(
