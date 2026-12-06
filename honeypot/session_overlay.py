@@ -59,11 +59,55 @@ class SessionOverlay:
         self,
         default_owner: str = "root",
         default_group: str = "root",
+        store=None,
+        ip: Optional[str] = None,
     ) -> None:
         self._entries: Dict[str, OverlayEntry] = {}
         self._deleted: set[str] = set()
         self._default_owner = default_owner
         self._default_group = default_group
+        self._store = store
+        self._ip = ip
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Reload persisted state so concurrent sessions observe prior writes."""
+        if self._store is not None and self._ip is not None:
+            erows, deleted = self._store.load_overlay(self._ip)
+            self._entries.clear()
+            for r in erows:
+                e = OverlayEntry(r["type"], content=r["content"] or "",
+                                 owner=r["owner"], group=r["grp"], permissions=r["permissions"])
+                e.created, e.modified = r["created"], r["modified"]
+                self._entries[r["path"]] = e
+            self._deleted = set(deleted)
+            self._rebuild_children()
+
+    def _rebuild_children(self) -> None:
+        """Recompute directory children lists from the entry paths (the store
+        persists entries, not child lists)."""
+        for e in self._entries.values():
+            if e.type == "directory":
+                e.children = []
+        for path in self._entries:
+            parent = path.rsplit("/", 1)[0] or "/"
+            child = path.rsplit("/", 1)[-1]
+            if parent in self._entries and self._entries[parent].type == "directory":
+                if child not in self._entries[parent].children:
+                    self._entries[parent].children.append(child)
+
+    def _persist_put(self, path: str) -> None:
+        """Write one in-memory entry through to the store (may raise QuotaExceeded)."""
+        if self._store is None or self._ip is None:
+            return
+        e = self._entries[path]
+        self._store.put_entry(
+            self._ip, path, type=e.type, content=e.content, owner=e.owner,
+            grp=e.group, permissions=e.permissions, created=e.created, modified=e.modified)
+
+    def _persist_del(self, path: str) -> None:
+        if self._store is not None and self._ip is not None:
+            self._store.del_entry(self._ip, path)
 
     @property
     def entries(self) -> Dict[str, OverlayEntry]:
@@ -105,13 +149,33 @@ class SessionOverlay:
             if child_name not in self._entries[parent_dir].children:
                 self._entries[parent_dir].children.append(child_name)
 
+        # persist every created dir (parents included)
+        for i in range(1, len(parts)):
+            self._persist_put("/" + "/".join(parts[:i]))
+        self._persist_put(path)
+
+    def _commit_file(self, path: str, had_prev: bool, prev: Optional[OverlayEntry]) -> None:
+        """Persist a just-created/updated file; roll back memory on QuotaExceeded."""
+        try:
+            self._persist_put(path)
+        except Exception:
+            if had_prev and prev is not None:
+                self._entries[path] = prev
+            else:
+                self._entries.pop(path, None)
+                parent = path.rsplit("/", 1)[0] or "/"
+                child = path.rsplit("/", 1)[-1]
+                if parent in self._entries and child in self._entries[parent].children:
+                    self._entries[parent].children.remove(child)
+            raise
+
     def touch(self, path: str, content: str = "") -> None:
         """Create or update a file in the overlay."""
         self._deleted.discard(path)
         if path in self._entries:
-            self._entries[path].modified = datetime.now(
-                tz=timezone.utc
-            ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            prev = self._entries[path]
+            prev.modified = datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            self._commit_file(path, True, prev)
             return
 
         self._entries[path] = OverlayEntry(
@@ -126,15 +190,22 @@ class SessionOverlay:
             child_name = path.rsplit("/", 1)[-1]
             if child_name not in self._entries[parent_dir].children:
                 self._entries[parent_dir].children.append(child_name)
+        self._commit_file(path, False, None)
 
     def write_file(self, path: str, content: str) -> None:
         """Create or overwrite a file with specific content."""
         self._deleted.discard(path)
         if path in self._entries:
+            prev_content = self._entries[path].content
             self._entries[path].content = content
             self._entries[path].modified = datetime.now(
                 tz=timezone.utc
             ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            try:
+                self._persist_put(path)
+            except Exception:
+                self._entries[path].content = prev_content  # roll back
+                raise
         else:
             self._entries[path] = OverlayEntry(
                 "file",
@@ -147,6 +218,7 @@ class SessionOverlay:
                 child_name = path.rsplit("/", 1)[-1]
                 if child_name not in self._entries[parent_dir].children:
                     self._entries[parent_dir].children.append(child_name)
+            self._commit_file(path, False, None)
 
     def rm(self, path: str, recursive: bool = False) -> None:
         """Mark a path as deleted.
@@ -155,6 +227,7 @@ class SessionOverlay:
         """
         self._deleted.add(path)
         self._entries.pop(path, None)
+        self._persist_del(path)
 
         parent_dir = path.rsplit("/", 1)[0] or "/"
         child_name = path.rsplit("/", 1)[-1]
@@ -167,6 +240,7 @@ class SessionOverlay:
                 if p.startswith(prefix):
                     self._entries.pop(p)
                     self._deleted.add(p)
+                    self._persist_del(p)
 
     def cp(self, src: str, dst: str, fakefs: FakeFS) -> None:
         """Copy a file from overlay or FakeFS into the overlay."""
@@ -180,6 +254,8 @@ class SessionOverlay:
             entry = self._entries.pop(src)
             self._entries[dst] = entry
             self._deleted.add(src)
+            self._persist_del(src)
+            self._persist_put(dst)
         elif fakefs.path_exists(src):
             if fakefs.is_file(src):
                 try:
@@ -190,6 +266,7 @@ class SessionOverlay:
             else:
                 self.mkdir(dst)
             self._deleted.add(src)
+            self._persist_del(src)
 
     def exists(self, path: str, fakefs: FakeFS) -> bool:
         """Check if path exists in overlay or FakeFS (respecting deletions)."""

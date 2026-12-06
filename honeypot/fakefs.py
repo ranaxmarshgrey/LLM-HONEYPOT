@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 class SystemInfo(BaseModel):
     hostname: str
+    fqdn: Optional[str] = None
     os: str
     kernel: str
     arch: str
@@ -131,6 +132,26 @@ class MemoryInfo(BaseModel):
     available_mb: int
 
 
+class PackageInfo(BaseModel):
+    name: str
+    version: str
+
+
+class ServiceInfo(BaseModel):
+    name: str
+    unit: str
+    port: Optional[int] = None
+    process_cmdline: str = ""
+    user: str = "root"
+    config_paths: List[str] = Field(default_factory=list)
+
+
+class CronInfo(BaseModel):
+    user: str
+    schedule: str
+    command: str
+
+
 class Persona(BaseModel):
     """Top-level Pydantic model matching the persona JSON schema."""
 
@@ -147,6 +168,12 @@ class Persona(BaseModel):
     disk: DiskInfo
     memory: MemoryInfo
     environment_defaults: Dict[str, Dict[str, str]]
+
+    # P4b: carried from the persona bundle so dpkg/systemctl/ss/crontab can be
+    # bundle-sourced. Optional with defaults so legacy persona JSONs still load.
+    packages: List[PackageInfo] = Field(default_factory=list)
+    services: List[ServiceInfo] = Field(default_factory=list)
+    cron: List[CronInfo] = Field(default_factory=list)
 
     model_config = {"extra": "forbid"}
 
@@ -495,6 +522,7 @@ class FakeFS:
         s = self._persona.system
         return {
             "hostname": s.hostname,
+            "fqdn": s.fqdn or f"{s.hostname}.localdomain",
             "os": s.os,
             "kernel": s.kernel,
             "arch": s.arch,

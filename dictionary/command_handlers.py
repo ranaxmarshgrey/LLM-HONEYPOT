@@ -19,9 +19,10 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Protocol, runtime_c
 
 if TYPE_CHECKING:
     from honeypot.command_parser import ParsedCommand
-    from honeypot.fakefs import FakeFS
+    from honeypot.fakefs import FakeFS, FileEntry
 
 from honeypot.session_overlay import SessionOverlay
+from honeypot.state_store import QuotaExceeded
 
 
 # ---------------------------------------------------------------------------
@@ -91,13 +92,19 @@ def handle_ls(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> s
     if not overlay.exists(path, fakefs):
         return f"ls: cannot access '{path}': No such file or directory"
 
-    if overlay.is_file(path, fakefs):
-        return path.rsplit("/", 1)[-1]
-
     flags = cmd.flags or []
     flag_str = " ".join(flags)
     show_hidden = any(f in flag_str for f in ("-a", "-la", "-al", "-lah", "-alh"))
     long_fmt = any(f in flag_str for f in ("-l", "-la", "-al", "-lah", "-alh", "-ls"))
+
+    if overlay.is_file(path, fakefs):
+        name = path.rsplit("/", 1)[-1]
+        if not long_fmt:
+            return name
+        meta = overlay.get_overlay_entry_for_listing(path)
+        if meta is None:
+            return fakefs.get_directory_listing(path, flags)
+        return fakefs._format_long_line(name, FileEntry(**meta))
 
     merged = overlay.get_merged_children(path, fakefs)
     if not show_hidden:
@@ -199,7 +206,7 @@ def handle_uname(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -
 def handle_hostname(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
     sys_info = fakefs.get_system_info()
     if "-f" in (cmd.flags or []) or "--fqdn" in (cmd.flags or []):
-        return sys_info["hostname"] + ".localdomain"
+        return sys_info["fqdn"]
     if "-i" in (cmd.flags or []):
         ifaces = fakefs.persona.network.interfaces
         for iface in ifaces:
@@ -648,7 +655,13 @@ def handle_wget(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) ->
     fake_content = f"<!-- Downloaded from {url} -->\n<html><body>It works!</body></html>\n"
 
     dst_path = _resolve(fakefs, session, output_file)
-    session.overlay.write_file(dst_path, fake_content)
+    try:
+        try:
+            session.overlay.write_file(dst_path, fake_content)
+        except QuotaExceeded:
+            return f"curl: (23) Failed writing body"
+    except QuotaExceeded:
+        return f"{output_file}: No space left on device"
 
     progress = (
         f"--{now_str}--  {url}\n"
@@ -734,7 +747,10 @@ def handle_mkdir(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -
         path = _resolve(fakefs, session, arg)
         if overlay.exists(path, fakefs) and not create_parents:
             return f"mkdir: cannot create directory '{arg}': File exists"
-        overlay.mkdir(path)
+        try:
+            overlay.mkdir(path)
+        except QuotaExceeded:
+            return f"mkdir: cannot create directory '{arg}': No space left on device"
     return ""
 
 
@@ -745,7 +761,10 @@ def handle_touch(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -
     overlay = session.overlay
     for arg in cmd.args:
         path = _resolve(fakefs, session, arg)
-        overlay.touch(path)
+        try:
+            overlay.touch(path)
+        except QuotaExceeded:
+            return f"touch: cannot touch '{arg}': No space left on device"
     return ""
 
 
@@ -774,7 +793,10 @@ def handle_cp(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> s
     dst = _resolve(fakefs, session, cmd.args[-1])
     if not overlay.exists(src, fakefs):
         return f"cp: cannot stat '{cmd.args[0]}': No such file or directory"
-    overlay.cp(src, dst, fakefs)
+    try:
+        overlay.cp(src, dst, fakefs)
+    except QuotaExceeded:
+        return f"cp: error writing '{cmd.args[-1]}': No space left on device"
     return ""
 
 
@@ -787,7 +809,10 @@ def handle_mv(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> s
     dst = _resolve(fakefs, session, cmd.args[-1])
     if not overlay.exists(src, fakefs):
         return f"mv: cannot stat '{cmd.args[0]}': No such file or directory"
-    overlay.mv(src, dst, fakefs)
+    try:
+        overlay.mv(src, dst, fakefs)
+    except QuotaExceeded:
+        return f"mv: error writing '{cmd.args[-1]}': No space left on device"
     return ""
 
 
@@ -953,25 +978,96 @@ def handle_stat(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) ->
     )
 
 
+def _bundle_services(fakefs: FakeFS):
+    return list(getattr(fakefs.persona, "services", []) or [])
+
+
+def _find_service(fakefs: FakeFS, name: str):
+    name = name[:-8] if name.endswith(".service") else name
+    for s in _bundle_services(fakefs):
+        if s.name == name or s.unit == name or s.unit == f"{name}.service":
+            return s
+    return None
+
+
 def handle_systemctl(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
-    """Simulate ``systemctl`` — permission denied for most operations."""
-    if not cmd.args:
-        return "systemctl: command not fully supported in this environment"
-    action = cmd.args[0]
-    if action == "status" and len(cmd.args) > 1:
-        svc = cmd.args[1]
+    """Simulate ``systemctl`` — list-units and status are sourced from the bundle."""
+    args = list(cmd.args)
+    services = _bundle_services(fakefs)
+    if not args or args[0] in ("list-units", "list-unit-files"):
+        header = "UNIT                      LOAD   ACTIVE SUB     DESCRIPTION"
+        lines = [header]
+        for s in services:
+            lines.append(f"{s.unit:<25} loaded active running {s.name} service")
+        lines.append("")
+        lines.append(f"{len(services)} loaded units listed.")
+        return "\n".join(lines)
+    action = args[0]
+    if action == "status" and len(args) > 1:
+        svc = _find_service(fakefs, args[1])
+        if svc is None:
+            return f"Unit {args[1]}.service could not be found."
+        process = next((p for p in fakefs.persona.processes
+                        if p.command == svc.process_cmdline and p.user == svc.user), None)
+        pid = process.pid if process else 0
         return (
-            f"* {svc}.service - {svc.title()} Service\n"
-            f"     Loaded: loaded (/lib/systemd/system/{svc}.service; enabled)\n"
-            f"     Active: active (running) since Mon 2026-11-18 03:21:45 UTC; 4 days ago\n"
-            f"   Main PID: {1200 + hash(svc) % 5000}\n"
-            f"      Tasks: 4 (limit: 4915)\n"
-            f"     Memory: 12.3M\n"
-            f"        CPU: 1.234s"
+            f"* {svc.unit} - {svc.name.title()} Service\n"
+            f"     Loaded: loaded (/lib/systemd/system/{svc.unit}; enabled)\n"
+            f"     Active: active (running)\n"
+            f"   Main PID: {pid} ({svc.name})\n"
+            f"    CGroup: /system.slice/{svc.unit}\n"
+            f"            `-{pid} {svc.process_cmdline}"
         )
     if action in ("start", "stop", "restart", "enable", "disable"):
-        return f"==== AUTHENTICATING FOR org.freedesktop.systemd1.manage-units ===\nPolkit\\: Authentication is required to manage system services.\nAuthentication failed."
+        return ("==== AUTHENTICATING FOR org.freedesktop.systemd1.manage-units ===\n"
+                "Authentication is required to manage system services.\n"
+                "Authentication failed.")
     return "Unknown operation."
+
+
+def handle_dpkg(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
+    """``dpkg -l`` — installed packages sourced from the bundle."""
+    pkgs = list(getattr(fakefs.persona, "packages", []) or [])
+    if "-l" in (cmd.flags or []) or (cmd.args and cmd.args[0] == "-l") or not cmd.flags:
+        header = ("Desired=Unknown/Install/Remove/Purge/Hold\n"
+                  "| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend\n"
+                  "|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)\n"
+                  "||/ Name                     Version                  Architecture Description\n"
+                  "+++-========================-========================-============-=================")
+        arch = fakefs.get_system_info().get("arch", "amd64")
+        arch = "amd64" if arch == "x86_64" else arch
+        lines = [header]
+        for p in pkgs:
+            lines.append(f"ii  {p.name:<24} {p.version:<24} {arch:<12} {p.name} package")
+        return "\n".join(lines)
+    return ""
+
+
+def handle_ss(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
+    """``ss -tlnp`` — listening sockets sourced from the bundle network."""
+    net = fakefs.persona.network
+    conns = [c for c in net.active_connections if c.state == "LISTEN" and c.proto.startswith("tcp")]
+    lines = ["State    Recv-Q   Send-Q      Local Address:Port      Peer Address:Port  Process"]
+    for c in conns:
+        prog = c.program
+        pid = c.pid
+        proc = f'users:(("{prog}",pid={pid},fd=3))' if prog else ""
+        lines.append(f"LISTEN   0        128         {c.local_addr:<21} {c.foreign_addr:<18} {proc}")
+    return "\n".join(lines)
+
+
+def handle_crontab(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
+    """``crontab -l`` — the current user's cron entries, sourced from the bundle."""
+    user = getattr(session, "current_user", "root")
+    cron = list(getattr(fakefs.persona, "cron", []) or [])
+    mine = [c for c in cron if c.user == user]
+    if "-l" in (cmd.flags or []) or (cmd.args and cmd.args[0] == "-l") or not (cmd.flags or cmd.args):
+        if not mine:
+            return f"no crontab for {user}"
+        header = ("# Edit this file to introduce tasks to be run by cron.\n"
+                  "# m h  dom mon dow   command")
+        return header + "\n" + "\n".join(f"{c.schedule} {c.command}" for c in mine)
+    return ""
 
 
 def handle_service(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
@@ -992,7 +1088,13 @@ def handle_apt(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> 
     if action in ("install", "remove", "update", "upgrade", "purge"):
         return f"E: Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)\nE: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), are you root?"
     if action == "list" and "--installed" in (cmd.flags or []):
-        return "Listing..."
+        pkgs = list(getattr(fakefs.persona, "packages", []) or [])
+        arch = fakefs.get_system_info().get("arch", "amd64")
+        arch = "amd64" if arch == "x86_64" else arch
+        lines = ["Listing..."]
+        for p in pkgs:
+            lines.append(f"{p.name}/jammy,now {p.version} {arch} [installed]")
+        return "\n".join(lines)
     return f"E: Invalid operation {action}"
 
 

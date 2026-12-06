@@ -336,9 +336,6 @@ def build_skeleton(gi: GenInput) -> Tuple[dict, dict]:
     _add(files, "/etc/shadow", kind="file", owner="root", mode="0640", mtime=file_mtime(),
          content="\n".join(shadow_lines) + "\n")
 
-    # crontab + cron script
-    _add(files, "/etc/crontab", kind="file", owner="root", mode="0644", mtime=file_mtime(),
-         content="".join(f"{c['schedule']} {c['user']} {c['command']}\n" for c in cron))
     _add(files, cron_script, kind="file", owner="root", mode="0755", mtime=file_mtime(),
          content="#!/bin/bash\nfind /var/log -type f -name '*.log' -mtime +14 -delete\n")
 
@@ -348,6 +345,12 @@ def build_skeleton(gi: GenInput) -> Tuple[dict, dict]:
             _ensure_parents(files, cfg, human_homes, install_epoch)
             _add(files, cfg, kind="file", owner="root", mode="0644", mtime=file_mtime(),
                  content=_config_template(s.name, cfg, hostname))
+
+    # /etc/crontab LAST so the real schedule lines are not clobbered by the cron
+    # service's config template (which also targets /etc/crontab).
+    _add(files, "/etc/crontab", kind="file", owner="root", mode="0644", mtime=file_mtime(),
+         content="SHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n\n"
+                 + "".join(f"{c['schedule']} {c['user']} {c['command']}\n" for c in cron))
 
     # human homes: dotfiles, a prose file (LLM target), a project (LLM target)
     for u in human_users:

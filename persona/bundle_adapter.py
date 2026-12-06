@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from honeypot.fakefs import FakeFS
-from persona.schema import PersonaBundle
+from persona.schema import PersonaBundle, Process
 
 
 def _iso(epoch: int) -> str:
@@ -39,6 +39,7 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
     uptime_seconds = max(60, now_epoch - tm.last_boot_epoch)
     system = {
         "hostname": idn.hostname,
+        "fqdn": idn.fqdn,
         "os": os_str,
         "kernel": idn.kernel,
         "arch": idn.arch,
@@ -87,13 +88,18 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
     open_ports = sorted({lp.port for lp in bundle.network.listening})
     active_connections = [{
         "proto": lp.proto, "local_addr": f"0.0.0.0:{lp.port}", "foreign_addr": "0.0.0.0:*",
-        "state": "LISTEN", "pid": rng.randint(700, 1500), "program": lp.service,
+        "state": "LISTEN", "pid": 0, "program": lp.service,
     } for lp in bundle.network.listening]
 
     # --- processes ---
     processes = []
     pid = 800
-    for p in bundle.processes:
+    inventory = list(bundle.processes)
+    for service in bundle.services:
+        if not any(p.cmdline == service.process_cmdline and p.user == service.user for p in inventory):
+            inventory.append(Process(pid_class=service.name, user=service.user,
+                                     cmdline=service.process_cmdline))
+    for p in inventory:
         if p.cmdline == "/sbin/init":
             this_pid, ppid = 1, 0
         else:
@@ -114,6 +120,14 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
             "command": p.cmdline,
         })
 
+    service_pids = {
+        service.name: next(p["pid"] for p in processes
+                           if p["command"] == service.process_cmdline and p["user"] == service.user)
+        for service in bundle.services
+    }
+    for conn in active_connections:
+        conn["pid"] = service_pids.get(conn["program"], conn["pid"])
+
     # --- filesystem ---
     fs: Dict[str, dict] = {}
     for path, node in bundle.files.items():
@@ -128,6 +142,29 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
             entry["size_bytes"] = len(content.encode("utf-8"))
             entry["content"] = content
         fs[path] = entry
+
+    for user in bundle.users:
+        if user.home.startswith("/home/"):
+            fs.setdefault(user.home, {
+                "type": "directory", "owner": user.name, "group": user.name,
+                "permissions": "0755", "created": _iso(user.created_epoch),
+                "modified": _iso(user.created_epoch),
+            })
+    crontab = fs.get("/etc/crontab")
+    if crontab is not None or bundle.cron:
+        existing = (crontab or {}).get("content", "")
+        headers = [line for line in existing.splitlines()
+                   if not line.strip() or line.lstrip().startswith("#")
+                   or "=" in line.split(maxsplit=1)[0]]
+        content = "".join(f"{line}\n" for line in headers)
+        content += "".join(f"{c.schedule} {c.user} {c.command}\n" for c in bundle.cron)
+        if crontab is None:
+            crontab = fs["/etc/crontab"] = {
+                "type": "file", "owner": "root", "group": "root",
+                "permissions": "0644", "created": _iso(tm.install_epoch),
+                "modified": _iso(tm.install_epoch),
+            }
+        crontab.update(content=content, size_bytes=len(content.encode("utf-8")))
 
     _ensure_identity_files(fs, system, users, now_epoch)
     _ensure_parent_dirs(fs, now_epoch)
@@ -171,6 +208,14 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
                                        "active_connections": active_connections},
         "users": users, "processes": processes, "filesystem": fs,
         "disk": disk, "memory": memory, "environment_defaults": env_defaults,
+        # P4b: carry structured inventory so dpkg/systemctl/ss/crontab are
+        # bundle-sourced (code writes structure, plan §3.2).
+        "packages": [{"name": p.name, "version": p.version} for p in bundle.packages],
+        "services": [{"name": s.name, "unit": s.unit, "port": s.port,
+                      "process_cmdline": s.process_cmdline, "user": s.user,
+                      "config_paths": list(s.config_paths)} for s in bundle.services],
+        "cron": [{"user": c.user, "schedule": c.schedule, "command": c.command}
+                 for c in bundle.cron],
     }
 
 

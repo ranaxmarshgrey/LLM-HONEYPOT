@@ -24,6 +24,7 @@ from dotenv import load_dotenv
 
 from dictionary.command_registry import lookup
 from honeypot.command_parser import ParsedCommand, parse_command
+from honeypot.state_store import QuotaExceeded
 from honeypot.threat_scorer import ThreatDecision, ThreatScorer
 
 if TYPE_CHECKING:
@@ -357,9 +358,11 @@ class ResponseEngine:
         self,
         fakefs: FakeFS,
         threat_scorer: Optional[ThreatScorer] = None,
+        unknown_handler=None,
     ) -> None:
         self._fakefs = fakefs
         self._threat_scorer = threat_scorer or ThreatScorer()
+        self._unknown_handler = unknown_handler
 
     async def handle_command(
         self,
@@ -448,6 +451,9 @@ class ResponseEngine:
                 logger.error("fast-path handler error for '%s': %s", parsed.binary, exc)
                 return f"-bash: {parsed.binary}: error", "error"
 
+        if self._unknown_handler is not None:
+            return await self._unknown_handler(parsed.raw, session)
+
         system_msg, user_msg = build_llm_prompt(
             self._fakefs, session, parsed.raw,
         )
@@ -478,7 +484,8 @@ class ResponseEngine:
             sources.append(src)
 
         combined = "\n".join(o for o in outputs if o)
-        source = "llm" if "llm" in sources else "fast_path"
+        source = next((candidate for candidate in ("llm", "memo", "fallback", "error")
+                       if candidate in sources), "fast_path")
         return combined, source
 
     @staticmethod
@@ -575,10 +582,13 @@ class ResponseEngine:
             path = self._fakefs.resolve_path(
                 session.current_directory, filename,
             )
-            if append:
-                existing = session.overlay.get_content(path, self._fakefs) or ""
-                session.overlay.write_file(path, existing + output + "\n")
-            else:
-                session.overlay.write_file(path, output)
+            try:
+                if append:
+                    existing = session.overlay.get_content(path, self._fakefs) or ""
+                    session.overlay.write_file(path, existing + output + "\n")
+                else:
+                    session.overlay.write_file(path, output)
+            except QuotaExceeded:
+                return f"bash: {filename}: No space left on device"
             return ""
         return output

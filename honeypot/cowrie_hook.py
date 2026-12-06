@@ -38,8 +38,12 @@ from dictionary.command_registry import lookup as _registry_lookup
 from event_logging.session_logger import SessionLogger
 from honeypot.command_parser import parse_command
 from honeypot.fakefs import FakeFS
+from honeypot.l0_filter import l0_filter
 from honeypot.l1_identity import L1Layer, chain_parts, pipeline_stages
+from honeypot.l4_llm import L4Layer
 from honeypot.response_engine import ResponseEngine
+from honeypot.session_overlay import SessionOverlay
+from honeypot.state_store import StateStore, runtime_state_db_path
 from honeypot.threat_scorer import ThreatScorer
 from honeypot.time_model import RuntimeTimeModel, resolve_deployment_epoch
 from honeypot.trace import TraceRecorder
@@ -86,11 +90,18 @@ class HoneypotCommandDispatcher:
         deployment_epoch: Optional[int] = None,
         clock=None,
         trace: Optional[TraceRecorder] = None,
+        state_store: Optional[StateStore] = None,
+        l4_llm=None,
+        persistent: bool = False,
     ) -> None:
         self._session_id = session_id
         self._attacker_ip = attacker_ip
         self._attacker_port = attacker_port
         self._bundle = bundle
+        self._closed = False
+        self._owns_store = state_store is None
+        self._store = state_store if state_store is not None else StateStore(
+            db_path=runtime_state_db_path() if persistent else None)
 
         # P4a: the bundle is the single source of truth. If a bundle is given,
         # FakeFS is built from it; otherwise the legacy persona file is loaded.
@@ -109,8 +120,6 @@ class HoneypotCommandDispatcher:
             tz_name = self._fakefs.get_system_info().get("timezone", "UTC")
             cpu_model, cores, mem_mb = "", 0, 0
 
-        self._engine = ResponseEngine(self._fakefs)
-
         # Runtime time model (plan §3.6): deployment epoch persisted on first start.
         import time as _time
         clock = clock or _time.time
@@ -122,8 +131,17 @@ class HoneypotCommandDispatcher:
         self._l1 = L1Layer(self._fakefs, self._time_model, _registry_lookup,
                            cpu_model=cpu_model, cores=cores, mem_mb=mem_mb)
         self._scorer = ThreatScorer()
+        self._owns_trace = trace is None
         self._trace = trace or TraceRecorder()
         self._seq = 0
+        # L4 LLM path with per-IP memo + validator + quota (built after the
+        # session exists so it can read cwd/overlay).
+        self._l4 = L4Layer(self._fakefs, self._store, attacker_ip, l4_llm, clock=clock)
+
+        async def handle_unknown(raw: str, session: SimpleSession) -> Tuple[str, str]:
+            return await self._l4.handle(raw, session, self._session_id)
+
+        self._engine = ResponseEngine(self._fakefs, unknown_handler=handle_unknown)
 
         if login_user:
             user_info = self._fakefs.get_user(login_user)
@@ -133,11 +151,18 @@ class HoneypotCommandDispatcher:
             user_info = self._pick_primary_user()
 
         env = self._fakefs.get_environment(user_info.username)
+        # P4b: the write overlay is per source-IP and persisted in the state
+        # store, so attacker-created files survive reconnects and restarts.
+        overlay = SessionOverlay(default_owner=user_info.username,
+                                 default_group=user_info.username,
+                                 store=self._store, ip=attacker_ip)
+        self._store.touch_activity(attacker_ip)
         self._session = SimpleSession(
             current_directory=user_info.home,
             current_user=user_info.username,
             command_history=[],
             environment=dict(env),
+            overlay=overlay,
         )
 
         # P1: the persona is loaded once at session start and never changes.
@@ -232,9 +257,15 @@ class HoneypotCommandDispatcher:
         Returns:
             A ``(response_text, source)`` tuple.
         """
-        # 1. Get response + threat assessment (with latency timing).
-        #    L1 first: identity/privilege lines (incl. via pipe/chain/$()) are
-        #    answered deterministically and NEVER reach the LLM (plan §3.7).
+        # 0. L0 input filter: sanitize + FLAG injection attempts (never block).
+        self._session.overlay.refresh()
+        self._store.touch_activity(self._attacker_ip)
+        raw_input, l0_flags = l0_filter(raw_input)
+
+        # 1. Route (with latency timing):
+        #    L1   — identity/privilege lines, answered deterministically, never LLM.
+        #    fast — registered dictionary commands via the response engine.
+        #    L4   — everything else: per-IP memo → LLM (validated) → fallback.
         t0 = time.monotonic()
         self._seq += 1
         l1_segments: Optional[list] = None
@@ -274,6 +305,8 @@ class HoneypotCommandDispatcher:
         parsed = parse_command(raw_input.strip())
         if source == "l1":
             log_source = "l1"
+        elif source == "memo":
+            log_source = "memo"
         else:
             log_source = _SOURCE_TO_LOG_SOURCE.get(source, "error")
             if source == "fast_path" and parsed.binary in _FILE_READ_COMMANDS:
@@ -324,6 +357,7 @@ class HoneypotCommandDispatcher:
             overlay_write=parsed.binary in ("touch", "mkdir", "rm", "cp", "mv"),
             latency_ms=latency_ms,
             matched_patterns=list(decision.patterns_detected or []),
+            l0_flags=l0_flags,
         )
 
         return response, source
@@ -347,7 +381,14 @@ class HoneypotCommandDispatcher:
 
     def close(self) -> None:
         """End this session. Emits a session_end log event."""
+        if self._closed:
+            return
+        self._closed = True
         self._logger.log_session_end(session_id=self._session_id)
+        if self._owns_trace:
+            self._trace.close()
+        if self._owns_store:
+            self._store.close()
 
 
     def get_summary(self) -> dict:
@@ -389,6 +430,7 @@ def create_dispatcher(
     session_logger: Optional[SessionLogger] = None,
     login_user: Optional[str] = None,
     bundle=None,
+    runtime: bool = False,
 ) -> HoneypotCommandDispatcher:
     """Factory: create a per-session dispatcher.
 
@@ -402,12 +444,38 @@ def create_dispatcher(
     if bundle is None:
         bundle = _load_runtime_bundle()
 
+    if bundle is None and runtime:
+        from persona.generator import GenInput, generate_bundle
+        bundle = generate_bundle(GenInput(
+            os.environ.get("HONEYPOT_SERVER_TYPE") or "web_server",
+            seed=int(os.environ.get("HONEYPOT_SEED") or "1")), llm=None)
+
+    if bundle is None and os.environ.get("HONEYPOT_REQUIRE_BUNDLE", "").strip() == "1":
+        raise RuntimeError(
+            "HONEYPOT_REQUIRE_BUNDLE=1: refusing to load a legacy persona JSON; "
+            "set HONEYPOT_PERSONA_BUNDLE (or HONEYPOT_SERVER_TYPE for a template "
+            "bundle). Legacy personas are for tests only."
+        )
+
     if bundle is None:
         # Legacy path: profile mode may swap in the generated profile persona.
         if persona_name == "generic_linux":
             profile_json = Path(__file__).resolve().parent.parent / "personas" / "profile.json"
             if os.environ.get("HONEYPOT_PROFILE", "").strip() == "1" and profile_json.exists():
                 persona_name = "profile"
+
+    l4_llm = None
+    if runtime or bundle is not None:
+        from honeypot.response_engine import _detect_llm_provider, call_llm_with_fallback
+
+        async def call_runtime_llm(system: str, user: str) -> str:
+            output, source = await call_llm_with_fallback(system, user, "command")
+            if source != "llm":
+                raise RuntimeError("Runtime LLM unavailable")
+            return output
+
+        if _detect_llm_provider()[0] != "none":
+            l4_llm = call_runtime_llm
 
     return HoneypotCommandDispatcher(
         session_id=session_id,
@@ -417,6 +485,8 @@ def create_dispatcher(
         session_logger=session_logger,
         login_user=login_user,
         bundle=bundle,
+        l4_llm=l4_llm,
+        persistent=runtime,
     )
 
 

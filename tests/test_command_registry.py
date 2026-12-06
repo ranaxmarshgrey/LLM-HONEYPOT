@@ -42,7 +42,7 @@ TIER_2_COMMANDS = [
 ALIASES = {
     "ll": "ls",
     "dir": "ls",
-    "ss": "netstat",
+    # P4b: ss now has its own bundle-sourced handler (no longer a netstat alias).
     "export": "env",
     "set": "env",
     "type": "which",
@@ -74,8 +74,11 @@ class TestAliases:
     def test_ll_is_ls(self):
         assert lookup("ll") is handle_ls
 
-    def test_ss_is_netstat(self):
-        assert lookup("ss") is handle_netstat
+    def test_ss_has_dedicated_handler(self):
+        # P4b: ss is bundle-sourced (listening sockets), not a netstat alias.
+        from dictionary.command_handlers import handle_ss
+        assert lookup("ss") is handle_ss
+        assert lookup("ss") is not handle_netstat
 
 
 class TestLookup:

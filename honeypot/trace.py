@@ -53,6 +53,7 @@ class TraceRecorder:
         overlay_write: bool = False,
         latency_ms: int = 0,
         matched_patterns: Optional[List[str]] = None,
+        l0_flags: Optional[List[str]] = None,
     ) -> dict:
         record = {
             "ts": datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
@@ -66,6 +67,7 @@ class TraceRecorder:
             "overlay_write": overlay_write,
             "latency_ms": latency_ms,
             "matched_patterns": matched_patterns or [],
+            "l0_flags": l0_flags or [],
             "attack_technique_ids": [],   # P6
             "session_label": "",          # P6
         }
