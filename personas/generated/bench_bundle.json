@@ -1,0 +1,499 @@
+{
+  "persona_version": 1,
+  "seed": 7,
+  "server_type": "web_server",
+  "flavour": "none",
+  "identity": {
+    "hostname": "web-core-84",
+    "fqdn": "web-core-84.acme.internal",
+    "distro": "ubuntu",
+    "distro_version": "22.04",
+    "kernel": "5.15.0-91-generic",
+    "arch": "x86_64",
+    "cpu_model": "Intel(R) Xeon(R) E5-2670 v3 @ 2.30GHz",
+    "cores": 2,
+    "mem_mb": 16384,
+    "disk_gb": 40,
+    "timezone": "UTC"
+  },
+  "time_model": {
+    "install_epoch": 1706783706,
+    "last_boot_epoch": 1719499022,
+    "clock_skew_s": 0
+  },
+  "users": [
+    {
+      "name": "root",
+      "uid": 0,
+      "gid": 0,
+      "home": "/root",
+      "shell": "/bin/bash",
+      "groups": [
+        "root"
+      ],
+      "sudo": true,
+      "created_epoch": 1706783706
+    },
+    {
+      "name": "www-data",
+      "uid": 33,
+      "gid": 33,
+      "home": "/var/www",
+      "shell": "/usr/sbin/nologin",
+      "groups": [
+        "www-data"
+      ],
+      "sudo": false,
+      "created_epoch": 1706783706
+    },
+    {
+      "name": "mbrown",
+      "uid": 1000,
+      "gid": 1000,
+      "home": "/home/mbrown",
+      "shell": "/bin/bash",
+      "groups": [
+        "mbrown",
+        "sudo"
+      ],
+      "sudo": true,
+      "created_epoch": 1706783706
+    },
+    {
+      "name": "jsingh",
+      "uid": 1001,
+      "gid": 1001,
+      "home": "/home/jsingh",
+      "shell": "/bin/bash",
+      "groups": [
+        "jsingh",
+        "sudo"
+      ],
+      "sudo": true,
+      "created_epoch": 1706783706
+    }
+  ],
+  "network": {
+    "interfaces": [
+      {
+        "name": "lo",
+        "ip": "127.0.0.1",
+        "netmask": "255.0.0.0",
+        "mac": null
+      },
+      {
+        "name": "eth0",
+        "ip": "10.0.1.151",
+        "netmask": "255.255.255.0",
+        "mac": "52:54:00:d9:1e:3f"
+      }
+    ],
+    "listening": [
+      {
+        "port": 22,
+        "proto": "tcp",
+        "service": "sshd"
+      },
+      {
+        "port": 80,
+        "proto": "tcp",
+        "service": "nginx"
+      },
+      {
+        "port": 443,
+        "proto": "tcp",
+        "service": "nginx"
+      }
+    ],
+    "routes": [
+      "default via 10.0.3.1 dev eth0"
+    ],
+    "dns": [
+      "10.0.0.2",
+      "1.1.1.1"
+    ]
+  },
+  "packages": [
+    {
+      "name": "nginx",
+      "version": "1.18.0-6ubuntu14.4"
+    },
+    {
+      "name": "openssh-server",
+      "version": "1:8.9p1-3ubuntu0.6"
+    },
+    {
+      "name": "systemd",
+      "version": "249.11-0ubuntu3.12"
+    },
+    {
+      "name": "cron",
+      "version": "3.0pl1-137ubuntu3"
+    },
+    {
+      "name": "sudo",
+      "version": "1.9.9-1ubuntu2.4"
+    },
+    {
+      "name": "openssl",
+      "version": "3.0.2-0ubuntu1.15"
+    }
+  ],
+  "services": [
+    {
+      "name": "sshd",
+      "unit": "ssh.service",
+      "port": 22,
+      "process_cmdline": "/usr/sbin/sshd -D",
+      "user": "root",
+      "config_paths": [
+        "/etc/ssh/sshd_config"
+      ]
+    },
+    {
+      "name": "nginx",
+      "unit": "nginx.service",
+      "port": 80,
+      "process_cmdline": "nginx: master process /usr/sbin/nginx -g daemon on;",
+      "user": "root",
+      "config_paths": [
+        "/etc/nginx/nginx.conf"
+      ]
+    },
+    {
+      "name": "cron",
+      "unit": "cron.service",
+      "port": null,
+      "process_cmdline": "/usr/sbin/cron -f",
+      "user": "root",
+      "config_paths": [
+        "/etc/crontab"
+      ]
+    }
+  ],
+  "processes": [
+    {
+      "pid_class": "init",
+      "user": "root",
+      "cmdline": "/sbin/init",
+      "cpu_profile": "idle"
+    },
+    {
+      "pid_class": "daemon",
+      "user": "root",
+      "cmdline": "/usr/sbin/sshd -D",
+      "cpu_profile": "idle"
+    },
+    {
+      "pid_class": "daemon",
+      "user": "root",
+      "cmdline": "nginx: master process /usr/sbin/nginx -g daemon on;",
+      "cpu_profile": "idle"
+    },
+    {
+      "pid_class": "daemon",
+      "user": "root",
+      "cmdline": "/usr/sbin/cron -f",
+      "cpu_profile": "idle"
+    },
+    {
+      "pid_class": "worker",
+      "user": "www-data",
+      "cmdline": "nginx: worker process",
+      "cpu_profile": "bursty"
+    }
+  ],
+  "cron": [
+    {
+      "user": "root",
+      "schedule": "40 5 * * *",
+      "command": "/usr/local/bin/web-maintenance.sh"
+    }
+  ],
+  "files": {
+    "/": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/root": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/home": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/etc": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/etc/ssh": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/usr": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/usr/local": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/usr/local/bin": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/var": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/var/log": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/var/www": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "www-data",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/home/mbrown": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "mbrown",
+      "mtime": 1717831782,
+      "size": null,
+      "content": null
+    },
+    "/home/jsingh": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "jsingh",
+      "mtime": 1711191862,
+      "size": null,
+      "content": null
+    },
+    "/etc/hostname": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1716564770,
+      "size": 12,
+      "content": "web-core-84\n"
+    },
+    "/etc/hosts": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1707821578,
+      "size": 68,
+      "content": "127.0.0.1\tlocalhost\n127.0.1.1\tweb-core-84 web-core-84.acme.internal\n"
+    },
+    "/etc/os-release": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1716465886,
+      "size": 89,
+      "content": "PRETTY_NAME=\"Ubuntu 22.04 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"22.04\"\nID=ubuntu\nID_LIKE=debian\n"
+    },
+    "/etc/passwd": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1718237898,
+      "size": 183,
+      "content": "root:x:0:0:root:/root:/bin/bash\nwww-data:x:33:33:www-data:/var/www:/usr/sbin/nologin\nmbrown:x:1000:1000:mbrown:/home/mbrown:/bin/bash\njsingh:x:1001:1001:jsingh:/home/jsingh:/bin/bash\n"
+    },
+    "/etc/group": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1713166451,
+      "size": 79,
+      "content": "root:x:0:\nwww-data:x:33:\nmbrown:x:1000:\njsingh:x:1001:\nsudo:x:27:jsingh,mbrown\n"
+    },
+    "/etc/shadow": {
+      "kind": "file",
+      "mode": "0640",
+      "owner": "root",
+      "mtime": 1710655073,
+      "size": 220,
+      "content": "root:!:19754:0:99999:7:::\nwww-data:*:19754:0:99999:7:::\nmbrown:$6$zdoc9is0$j8h.t9lg/.mxg9e.dn581u3/3xtplpf.t75v2seh60k:19754:0:99999:7:::\njsingh:$6$vj50ce9u$vw5/3efr4edt.2sywb3wkh5dnsipzz5fk2z9ri19r0w:19754:0:99999:7:::\n"
+    },
+    "/usr/local/bin/web-maintenance.sh": {
+      "kind": "file",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1709315738,
+      "size": 67,
+      "content": "#!/bin/bash\nfind /var/log -type f -name '*.log' -mtime +14 -delete\n"
+    },
+    "/etc/ssh/sshd_config": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1708175958,
+      "size": 53,
+      "content": "Port 22\nPermitRootLogin prohibit-password\nUsePAM yes\n"
+    },
+    "/etc/nginx": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1706783706,
+      "size": null,
+      "content": null
+    },
+    "/etc/nginx/nginx.conf": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1709740148,
+      "size": 80,
+      "content": "user www-data;\nworker_processes auto;\nhttp {\n  include /etc/nginx/mime.types;\n}\n"
+    },
+    "/etc/crontab": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1710675296,
+      "size": 131,
+      "content": "SHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin\n\n40 5 * * * root /usr/local/bin/web-maintenance.sh\n"
+    },
+    "/home/mbrown/.bashrc": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "mbrown",
+      "mtime": 1710698435,
+      "size": 31,
+      "content": "# ~/.bashrc\nalias ll='ls -alF'\n"
+    },
+    "/home/mbrown/notes.md": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "mbrown",
+      "mtime": 1706986090,
+      "size": 139,
+      "content": "# Notes\n- Follow up on the Acme deployment\n- Review open tickets\n- Rotate backups this week\n- Update the runbook\n- Check monitoring alerts\n"
+    },
+    "/home/mbrown/projects/dashboard": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "mbrown",
+      "mtime": 1714920030,
+      "size": null,
+      "content": null
+    },
+    "/home/mbrown/projects/dashboard/README.md": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "mbrown",
+      "mtime": 1716667558,
+      "size": 126,
+      "content": "# dashboard\n\nInternal dashboard service for Acme.\n\n## Setup\nSee the deployment runbook.\n\n## Notes\nOwned by the platform team.\n"
+    },
+    "/home/mbrown/.bash_history": {
+      "kind": "file",
+      "mode": "0600",
+      "owner": "mbrown",
+      "mtime": 1709842911,
+      "size": 100,
+      "content": "ls -la\ncd /home/mbrown/projects/dashboard\ncat README.md\ncat /home/mbrown/notes.md\ncat /etc/hostname\n"
+    },
+    "/home/jsingh/.bashrc": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "jsingh",
+      "mtime": 1711513718,
+      "size": 31,
+      "content": "# ~/.bashrc\nalias ll='ls -alF'\n"
+    },
+    "/home/jsingh/notes.md": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "jsingh",
+      "mtime": 1706852385,
+      "size": 139,
+      "content": "# Notes\n- Follow up on the Acme deployment\n- Review open tickets\n- Rotate backups this week\n- Update the runbook\n- Check monitoring alerts\n"
+    },
+    "/home/jsingh/projects/catalog": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "jsingh",
+      "mtime": 1709227750,
+      "size": null,
+      "content": null
+    },
+    "/home/jsingh/projects/catalog/README.md": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "jsingh",
+      "mtime": 1713812461,
+      "size": 122,
+      "content": "# catalog\n\nInternal catalog service for Acme.\n\n## Setup\nSee the deployment runbook.\n\n## Notes\nOwned by the platform team.\n"
+    },
+    "/home/jsingh/.bash_history": {
+      "kind": "file",
+      "mode": "0600",
+      "owner": "jsingh",
+      "mtime": 1715752654,
+      "size": 98,
+      "content": "ls -la\ncd /home/jsingh/projects/catalog\ncat README.md\ncat /home/jsingh/notes.md\ncat /etc/hostname\n"
+    }
+  },
+  "honeytokens": [],
+  "provenance": {
+    "generator_model": "template",
+    "prompt_hash": "c74ee12de3e7719e788227b6ce558666581bbb168cddd6df55aa6dc38c33c308",
+    "validator_version": "p3.1",
+    "repair_rounds": 0,
+    "fallback_used": true,
+    "repair_errors": [
+      []
+    ]
+  },
+  "content_hash": "82bb74dd0dc0ebde3b149cc88f15609a529f8c93de1f6a2126f79b160d32be68"
+}
