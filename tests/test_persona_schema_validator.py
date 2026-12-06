@@ -23,7 +23,12 @@ from persona.schema import (
     load_flavour_catalog,
     load_type_catalog,
 )
-from persona.validator import validate, validate_flavour_catalog
+from persona.validator import (
+    rule_history_coherence,
+    rule_prose_reference,
+    validate,
+    validate_flavour_catalog,
+)
 
 _FIX = Path(__file__).resolve().parent / "persona_fixtures"
 _BAD = _FIX / "bad"
@@ -42,6 +47,7 @@ BAD_CASES = [
     ("bad_secret_safety.json", "secret_safety"),
     ("bad_giveaway_scan.json", "giveaway_scan"),
     ("bad_cowrie_defaults.json", "cowrie_defaults"),
+    ("bad_prose_reference.json", "prose_reference"),  # P3.1
 ]
 
 
@@ -193,3 +199,79 @@ class TestCatalogFiles:
         assert flav.name == "finance"
         assert set(st.value for st in flav.applies_to) <= {"web_server", "db_server"}
         assert flav.honeytoken_kinds, "finance flavour should define honeytoken kinds"
+
+
+# ---------------------------------------------------------------------------
+# P3.1: extended history check (tools after sudo / in pipes)
+# ---------------------------------------------------------------------------
+
+class TestHistoryCoherenceExtended:
+
+    def _bundle_with_history(self, history: str) -> PersonaBundle:
+        raw = _load(_FIX / "good_web_server.json")
+        raw["files"]["/home/deploy/.bash_history"]["content"] = history
+        return PersonaBundle.model_validate(raw)
+
+    def test_coreutils_after_sudo_ok(self):
+        b = self._bundle_with_history("sudo cat /etc/nginx/nginx.conf\nsudo -n ls /etc\n")
+        assert rule_history_coherence(b) == []
+
+    def test_uninstalled_tool_after_sudo_flagged(self):
+        b = self._bundle_with_history("sudo tcpdump -i eth0\n")
+        errs = rule_history_coherence(b)
+        assert any("tcpdump" in e.message for e in errs)
+
+    def test_uninstalled_tool_in_pipe_flagged(self):
+        b = self._bundle_with_history("cat /etc/hostname | jq .\n")
+        errs = rule_history_coherence(b)
+        assert any("jq" in e.message for e in errs)
+
+    def test_installed_tool_in_pipe_ok(self):
+        # systemctl (systemd) after a pipe-free line, grep (coreutil) in a pipe
+        b = self._bundle_with_history("systemctl status nginx | grep active\n")
+        assert rule_history_coherence(b) == []
+
+
+# ---------------------------------------------------------------------------
+# P3.1: prose_reference rule class
+# ---------------------------------------------------------------------------
+
+class TestProseReference:
+
+    def _bundle_with_readme(self, content: str) -> PersonaBundle:
+        raw = _load(_FIX / "good_web_server.json")
+        raw["files"]["/home/deploy/README.md"]["content"] = content
+        return PersonaBundle.model_validate(raw)
+
+    def test_good_prose_passes(self):
+        b = self._bundle_with_readme(
+            "Notes.\nThe config is in /etc/nginx/nginx.conf here.\n"
+            "Owned by the deploy user.\nSee the runbook.\nDone.\n")
+        assert rule_prose_reference(b) == []
+
+    def test_missing_path_flagged(self):
+        b = self._bundle_with_readme("See /opt/app/data.db for the dump.\nmore\nlines\nhere\nok\n")
+        errs = rule_prose_reference(b)
+        assert any(e.rule_id == "prose_reference.path" for e in errs)
+
+    def test_foreign_user_flagged(self):
+        b = self._bundle_with_readme("Ask /home/ghost for access.\nmore\nlines\nhere\nok\n")
+        errs = rule_prose_reference(b)
+        assert any(e.rule_id == "prose_reference.user" for e in errs)
+
+    def test_missing_port_flagged(self):
+        b = self._bundle_with_readme("The app listens on port 9999 internally.\na\nb\nc\nd\n")
+        errs = rule_prose_reference(b)
+        assert any(e.rule_id == "prose_reference.port" for e in errs)
+
+    def test_foreign_host_flagged(self):
+        b = self._bundle_with_readme("Deploy with: ssh deploy@other-box-42\na\nb\nc\nd\n")
+        errs = rule_prose_reference(b)
+        assert any(e.rule_id == "prose_reference.hostname" for e in errs)
+
+    def test_english_word_service_not_flagged(self):
+        # "service" as an English noun must NOT be read as a service reference
+        b = self._bundle_with_readme(
+            "Internal billing service for the team.\n"
+            "We restart it at 5:30 daily.\nmore\nlines\nok\n")
+        assert rule_prose_reference(b) == []

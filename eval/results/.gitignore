@@ -1,0 +1,2 @@
+# Generated stats CSVs are build artifacts, not source.
+*.csv

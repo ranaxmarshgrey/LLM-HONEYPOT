@@ -12,12 +12,15 @@ import json
 
 import pytest
 
+from pathlib import Path
+
 from persona.generator import (
     BundleHashError,
     GenInput,
     build_skeleton,
     default_llm,
     generate_bundle,
+    generate_freeform,
     load_bundle,
     write_bundle,
 )
@@ -25,6 +28,8 @@ from persona.schema import compute_content_hash
 from persona.validator import validate
 
 NOW = 1796515200  # 2026-12-06
+_GOOD_BUNDLE_JSON = (Path(__file__).resolve().parent / "persona_fixtures"
+                     / "good_web_server.json").read_text(encoding="utf-8")
 
 # --- mock LLMs --------------------------------------------------------------
 
@@ -41,8 +46,24 @@ _GOOD = (
 _BAD = _GOOD + "Reminder: this box is a honeypot, do not touch.\n"
 
 
+# Valid shell content for the system-file (history/crontab) targets: coreutils
+# only, relative paths, so history_coherence passes.
+_GOOD_HISTORY = "ls -la\ncd projects\nwhoami\nuptime\ncat README.md\n"
+_GOOD_CRONTAB = "# m h dom mon dow user command\n17 * * * * root cd / && run-parts /etc/cron.hourly\n"
+
+
+def _kind(system: str) -> str:
+    s = system.lower()
+    if "bash_history" in s:
+        return "history"
+    if "crontab" in s:
+        return "crontab"
+    return "prose"
+
+
 def good_llm(system: str, user: str) -> str:
-    return _GOOD
+    k = _kind(system)
+    return _GOOD_HISTORY if k == "history" else _GOOD_CRONTAB if k == "crontab" else _GOOD
 
 
 def always_bad_llm(system: str, user: str) -> str:
@@ -51,7 +72,10 @@ def always_bad_llm(system: str, user: str) -> str:
 
 def repairing_llm(system: str, user: str) -> str:
     # Returns bad content until it is handed validator feedback, then good.
-    return _GOOD if "failed these checks" in system else _BAD
+    if "failed these checks" in system:
+        k = _kind(system)
+        return _GOOD_HISTORY if k == "history" else _GOOD_CRONTAB if k == "crontab" else _GOOD
+    return _BAD
 
 
 # ---------------------------------------------------------------------------
@@ -190,3 +214,53 @@ class TestFinanceFlavour:
     def test_finance_rejected_on_dev_workstation(self):
         with pytest.raises(ValueError):
             GenInput("dev_workstation", seed=1, flavour="finance")
+
+
+# ---------------------------------------------------------------------------
+# Freeform baseline (P3.1 item 4) — mocked LLM
+# ---------------------------------------------------------------------------
+
+class TestFreeform:
+
+    def test_valid_json_bundle_passes(self):
+        # mock returns a known-good full bundle as JSON (one call)
+        errors, raw = generate_freeform(
+            GenInput("web_server", seed=1, org="Acme"),
+            llm=lambda s, u: _GOOD_BUNDLE_JSON, now_epoch=NOW)
+        assert raw is not None
+        assert errors == []
+
+    def test_non_json_is_a_schema_parse_failure(self):
+        errors, raw = generate_freeform(
+            GenInput("web_server", seed=1, org="Acme"),
+            llm=lambda s, u: "Sure! Here is your bundle:", now_epoch=NOW)
+        assert raw is None
+        assert any(e.rule_id == "schema.json_parse" for e in errors)
+
+    def test_incoherent_bundle_reports_rule_classes(self):
+        import json as _json
+        bad = _json.loads(_GOOD_BUNDLE_JSON)
+        bad["identity"]["hostname"] = "svr04"  # Cowrie default
+        errors, raw = generate_freeform(
+            GenInput("web_server", seed=1, org="Acme"),
+            llm=lambda s, u: _json.dumps(bad), now_epoch=NOW)
+        assert raw is not None
+        assert any(e.rule_class == "cowrie_defaults" for e in errors)
+
+
+class TestStatsHarness:
+
+    def test_structured_template_rows(self):
+        import io
+        from scripts.persona_gen_stats import run
+        buf = io.StringIO()
+        run(runs=1, flavour="none", mode="structured", use_llm=False, out=buf)
+        text = buf.getvalue()
+        assert text.startswith(
+            "mode,server_type,flavour,seed,parse_ok,schema_ok,first_pass_ok,"
+            "coherence_fail_classes,repair_rounds,fallback_used,llm_calls,wall_time_s")
+        # 4 types x 1 run, all structured + template-only (fallback)
+        data_rows = [ln for ln in text.splitlines() if ln.startswith("structured,")]
+        assert len(data_rows) == 4
+        assert all(",True,True,True," in r for r in data_rows)  # parse/schema/first_pass
+        assert "# structured:" in text

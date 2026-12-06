@@ -24,7 +24,7 @@ from pydantic import ValidationError
 
 from persona.schema import FlavourCatalog, PersonaBundle, User
 
-VALIDATOR_VERSION = "p2.1"
+VALIDATOR_VERSION = "p3.1"
 
 
 # ---------------------------------------------------------------------------
@@ -112,6 +112,38 @@ def _is_human(user: User) -> bool:
 def _abs_tokens(line: str) -> List[str]:
     """Absolute-path-looking tokens in a command line."""
     return [t for t in line.split() if t.startswith("/")]
+
+
+# Command wrappers whose *following* command is what actually runs; the history
+# tool check must look past these (P3.1: "tools after sudo and in pipes").
+_CMD_WRAPPERS = {
+    "sudo", "nohup", "time", "command", "exec", "env", "nice", "ionice",
+    "watch", "xargs", "then", "do", "&&", "||",
+}
+_SEGMENT_SPLIT_RE = re.compile(r"\|\||&&|[|;&]")
+
+
+def _segment_binaries(line: str) -> List[str]:
+    """The effective binary of every pipe/operator segment of a command line,
+    skipping wrappers (sudo, env VAR=…, nohup, …)."""
+    binaries: List[str] = []
+    for seg in _SEGMENT_SPLIT_RE.split(line):
+        toks = seg.split()
+        i = 0
+        while i < len(toks):
+            t = toks[i]
+            if t in _CMD_WRAPPERS:
+                i += 1
+                while i < len(toks) and toks[i].startswith("-"):  # sudo -u, -n, …
+                    i += 1
+                continue
+            if "=" in t and not t.startswith("/"):  # env assignment VAR=val
+                i += 1
+                continue
+            break
+        if i < len(toks) and toks[i]:
+            binaries.append(toks[i])
+    return binaries
 
 
 def _covered_by_files(path: str, file_paths: set[str]) -> bool:
@@ -291,11 +323,14 @@ def rule_history_coherence(b: PersonaBundle) -> List[RuleError]:
             line = raw_line.strip()
             if not line or line.startswith("#"):
                 continue
-            tokens = line.split()
-            binary = tokens[0]
 
-            # tool availability
-            if binary not in COREUTILS:
+            # check the binary of EVERY segment (P3.1: after sudo and in pipes).
+            created_this_line = False
+            for binary in _segment_binaries(line):
+                if binary in ("touch", "mkdir"):
+                    created_this_line = True
+                if binary in COREUTILS:
+                    continue
                 pkg = BINARY_PACKAGE_ALIASES.get(binary, binary)
                 if pkg not in pkg_names:
                     errors.append(RuleError(
@@ -304,12 +339,11 @@ def rule_history_coherence(b: PersonaBundle) -> List[RuleError]:
                         f"history uses '{binary}' but no installed package provides it",
                     ))
 
-            # track paths this history creates
-            if binary in ("touch", "mkdir"):
+            if created_this_line:
                 created.update(_abs_tokens(line))
 
             # referenced absolute paths must exist or be created earlier
-            for tok in _abs_tokens(line)[1:] if binary in ("touch", "mkdir") else _abs_tokens(line):
+            for tok in _abs_tokens(line):
                 if tok in created or _covered_by_files(tok, file_paths):
                     continue
                 errors.append(RuleError(
@@ -436,6 +470,107 @@ def rule_giveaway_scan(b: PersonaBundle) -> List[RuleError]:
 
 
 # ---------------------------------------------------------------------------
+# Rule class 8 — prose reference integrity (P3.1)
+# ---------------------------------------------------------------------------
+#
+# LLM-written prose can mention paths, hosts, users, ports and services that do
+# not exist in this bundle — a classic coherence giveaway (an attacker cats a
+# note that references /opt/app and then finds it is not there). Every such
+# reference in a prose file must resolve to a real entity in the bundle.
+
+# Patterns are deliberately strict (they require a real command/marker context)
+# so ordinary English prose does not trip them (e.g. the word "service", or a
+# time like 5:30, must not be read as a service/port reference).
+_ABS_PATH_RE = re.compile(r"/[A-Za-z0-9._][A-Za-z0-9._/-]*")
+_HOME_USER_RE = re.compile(r"/home/([a-z_][a-z0-9_-]*)")
+_PORT_RE = re.compile(r"\bport\s+(\d{2,5})\b", re.I)                 # only "port NNNN"
+# ssh/scp <host> or user@host, host must look like a host (has a . or -)
+_HOST_MARKER_RE = re.compile(r"(?:\bssh\s+|\bscp\s+|@)([a-z0-9]+(?:[.\-][a-z0-9]+)+)", re.I)
+_SYSTEMCTL_RE = re.compile(r"\bsystemctl\s+(?:start|stop|status|restart|enable|disable)\s+([a-z0-9@._-]+)", re.I)
+_SERVICE_CMD_RE = re.compile(r"\bservice\s+([a-z0-9@._-]+)\s+(?:start|stop|status|restart|reload)\b", re.I)
+
+
+def _is_prose_path(path: str) -> bool:
+    """Heuristic: a human-authored prose file (notes/README/etc.) under /home."""
+    if not path.startswith("/home/"):
+        return False
+    if path.endswith(".bash_history"):
+        return False  # checked by history_coherence instead
+    return path.endswith(".md") or path.endswith(".txt")
+
+
+def rule_prose_reference(b: PersonaBundle, prose_paths: Optional[set] = None) -> List[RuleError]:
+    """Every path/host/user/port/service a prose file names must exist.
+
+    Source: P3.1 (closes the "LLM prose invents entities" coherence gap, matrix
+    O5). ``prose_paths`` overrides the heuristic (the generator passes the exact
+    set of LLM-written files).
+    """
+    errors: List[RuleError] = []
+    file_paths = set(b.files)
+    user_names = {u.name for u in b.users}
+    listen_ports = {lp.port for lp in b.network.listening}
+    service_names = {s.name for s in b.services}
+    host_ok = {b.identity.hostname.lower(), b.identity.fqdn.lower(), "localhost"}
+
+    targets = prose_paths if prose_paths is not None else {p for p in b.files if _is_prose_path(p)}
+
+    for path in targets:
+        node = b.files.get(path)
+        if node is None or not node.content:
+            continue
+        text = node.content
+        loc = f"files.{path}"
+
+        # absolute paths
+        for raw in _ABS_PATH_RE.findall(text):
+            tok = raw.rstrip(".,;:)]}'\"")
+            if len(tok) <= 1:
+                continue
+            if not _covered_by_files(tok, file_paths):
+                errors.append(RuleError(
+                    "prose_reference", "prose_reference.path", loc,
+                    f"prose references path '{tok}', which is not in the bundle",
+                ))
+
+        # /home/<user>
+        for name in _HOME_USER_RE.findall(text):
+            if name not in user_names:
+                errors.append(RuleError(
+                    "prose_reference", "prose_reference.user", loc,
+                    f"prose references user '{name}', who does not exist",
+                ))
+
+        # ports
+        for pstr in _PORT_RE.findall(text):
+            port = int(pstr)
+            if 1 <= port <= 65535 and port not in listen_ports:
+                errors.append(RuleError(
+                    "prose_reference", "prose_reference.port", loc,
+                    f"prose references port {port}, which is not listening",
+                ))
+
+        # hostnames (only after ssh/scp/host/@ markers, to limit false positives)
+        for host in _HOST_MARKER_RE.findall(text):
+            h = host.rstrip(".").lower()
+            if h not in host_ok:
+                errors.append(RuleError(
+                    "prose_reference", "prose_reference.hostname", loc,
+                    f"prose references host '{host}', which is not this machine",
+                ))
+
+        # service names (only in systemctl/service COMMAND context)
+        for svc in _SYSTEMCTL_RE.findall(text) + _SERVICE_CMD_RE.findall(text):
+            name = svc.rstrip(".").removesuffix(".service")
+            if name and name not in service_names:
+                errors.append(RuleError(
+                    "prose_reference", "prose_reference.service", loc,
+                    f"prose references service '{svc}', which does not exist",
+                ))
+    return errors
+
+
+# ---------------------------------------------------------------------------
 # Rule class 7 — Cowrie defaults (plan §3.5; MPI Cowrie default probing)
 # ---------------------------------------------------------------------------
 
@@ -464,12 +599,16 @@ def rule_cowrie_defaults(b: PersonaBundle) -> List[RuleError]:
 # Top-level entry points
 # ---------------------------------------------------------------------------
 
-def validate(raw: Dict[str, Any], now_epoch: Optional[int] = None) -> List[RuleError]:
+def validate(raw: Dict[str, Any], now_epoch: Optional[int] = None,
+             prose_paths: Optional[set] = None) -> List[RuleError]:
     """Validate a raw bundle dict through every rule class.
 
     Schema runs first; if it fails, its errors are returned alone (the other
-    rules need a well-typed bundle). Otherwise the seven coherence rule classes
-    run and their errors are concatenated.
+    rules need a well-typed bundle). Otherwise the coherence rule classes run
+    and their errors are concatenated.
+
+    ``prose_paths`` is forwarded to ``rule_prose_reference``; when omitted that
+    rule uses a heuristic (notes/README files under /home).
     """
     schema_errors, bundle = rule_schema(raw)
     if schema_errors or bundle is None:
@@ -486,6 +625,7 @@ def validate(raw: Dict[str, Any], now_epoch: Optional[int] = None) -> List[RuleE
     errors += rule_secret_safety(bundle)
     errors += rule_giveaway_scan(bundle)
     errors += rule_cowrie_defaults(bundle)
+    errors += rule_prose_reference(bundle, prose_paths)
     return errors
 
 

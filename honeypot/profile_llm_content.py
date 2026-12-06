@@ -14,11 +14,84 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Rate limiting + 429 retry (P3.1)
+# ---------------------------------------------------------------------------
+#
+# Gemini's free tier caps generate_content at ~15 req/min; we default a token
+# bucket to 12/min to stay safely under it. Configure with env vars:
+#   LLM_RATE_LIMIT_PER_MIN  (default 12; <= 0 disables the limiter)
+#   LLM_MAX_RETRIES         (default 3 retries on 429/RESOURCE_EXHAUSTED)
+# The limiter lives inside ``_call_llm_sync``; tests that patch that function
+# bypass it entirely, so the suite is never slowed.
+
+_RATE_LOCK = threading.Lock()
+_BUCKET: dict = {"tokens": None, "last": None}
+
+_RETRY_AFTER_RE = re.compile(r"(?:retrydelay|retry[^0-9]{0,12})(\d+(?:\.\d+)?)\s*s", re.I)
+
+
+def _rate_limit_acquire() -> None:
+    """Block until a token is available (token-bucket). No-op if disabled."""
+    rate = float(os.environ.get("LLM_RATE_LIMIT_PER_MIN", "12"))
+    if rate <= 0:
+        return
+    with _RATE_LOCK:
+        now = time.monotonic()
+        if _BUCKET["last"] is None:
+            _BUCKET["tokens"] = rate
+            _BUCKET["last"] = now
+        elapsed = now - _BUCKET["last"]
+        _BUCKET["tokens"] = min(rate, _BUCKET["tokens"] + elapsed * (rate / 60.0))
+        _BUCKET["last"] = now
+        if _BUCKET["tokens"] < 1.0:
+            wait = (1.0 - _BUCKET["tokens"]) * (60.0 / rate)
+            time.sleep(wait)
+            _BUCKET["tokens"] = 0.0
+            _BUCKET["last"] = time.monotonic()
+        else:
+            _BUCKET["tokens"] -= 1.0
+
+
+def _reset_rate_limiter() -> None:
+    """Testing helper: clear the bucket state."""
+    with _RATE_LOCK:
+        _BUCKET["tokens"] = None
+        _BUCKET["last"] = None
+
+
+def _is_rate_error(exc: Exception) -> bool:
+    s = str(exc)
+    return "429" in s or "RESOURCE_EXHAUSTED" in s.upper() or "rate limit" in s.lower()
+
+
+def _retry_after_seconds(exc: Exception, default: float) -> float:
+    m = _RETRY_AFTER_RE.search(str(exc))
+    return float(m.group(1)) if m else default
+
+
+def _call_with_retry(call: Callable[[], str]) -> str:
+    """Call ``call`` with backoff on 429, honoring any retry-after hint."""
+    max_retries = int(os.environ.get("LLM_MAX_RETRIES", "3"))
+    attempt = 0
+    while True:
+        try:
+            return call()
+        except Exception as exc:  # noqa: BLE001 - provider-specific errors vary
+            if _is_rate_error(exc) and attempt < max_retries:
+                delay = min(_retry_after_seconds(exc, 5.0) + 0.5, 30.0)
+                attempt += 1
+                logger.warning("rate-limited (attempt %d), retrying in %.1fs", attempt, delay)
+                time.sleep(delay)
+                continue
+            raise
 
 # ---------------------------------------------------------------------------
 # Allowlist per role — only prose/notes files, never system/cred files
@@ -247,12 +320,13 @@ def _call_llm_sync(
     last_exc = None
     for name, key, source_label in providers:
         try:
+            _rate_limit_acquire()
             if name == "gemini":
-                text = _call_gemini_sync(system_msg, user_msg, key)
+                text = _call_with_retry(lambda: _call_gemini_sync(system_msg, user_msg, key))
             elif name == "openrouter":
-                text = _call_openrouter_sync(system_msg, user_msg, key)
+                text = _call_with_retry(lambda: _call_openrouter_sync(system_msg, user_msg, key))
             else:
-                text = _call_anthropic_sync(system_msg, user_msg, key)
+                text = _call_with_retry(lambda: _call_anthropic_sync(system_msg, user_msg, key))
             return text, source_label
         except Exception as exc:
             logger.warning("%s call failed: %s", name.capitalize(), exc)
@@ -294,7 +368,9 @@ def _call_openrouter_sync(system_msg: str, user_msg: str, api_key: str) -> str:
         base_url="https://openrouter.ai/api/v1",
         api_key=api_key,
     )
-    model_name = os.environ.get("OPENROUTER_MODEL", "google/gemini-2.5-flash")
+    # P3.1: the old default (google/gemini-2.5-flash) now 404s on OpenRouter.
+    # Default to a currently-served model; override with OPENROUTER_MODEL.
+    model_name = os.environ.get("OPENROUTER_MODEL", "openai/gpt-4o-mini")
 
     def _do():
         resp = client.chat.completions.create(

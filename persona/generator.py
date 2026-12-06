@@ -523,7 +523,7 @@ def validate_plan(plan: List[Dict[str, str]], files: Dict[str, dict]) -> List[st
 # G4 — content fill
 # ---------------------------------------------------------------------------
 
-def _fill_prompt(path: str, purpose: str, meta: dict, extra: str = "") -> Tuple[str, str]:
+def _prose_prompt(path: str, purpose: str, meta: dict, extra: str = "") -> Tuple[str, str]:
     system = (
         "You are writing the content of a file in a real person's Linux home "
         "directory. Output ONLY the file content — no markdown fences, no "
@@ -534,34 +534,101 @@ def _fill_prompt(path: str, purpose: str, meta: dict, extra: str = "") -> Tuple[
     return system, user
 
 
-def fill_contents(llm: Optional[LLMFn], files: Dict[str, dict], plan: List[Dict[str, str]],
-                  meta: dict, *, extra_instruction: str = "") -> Tuple[set, set]:
-    """G4: fill each planned prose file via the LLM, validated with the Nov
-    ``validate_content``/``clean_content`` checks. Returns ``(llm_paths,
-    template_paths)``. Files that fail validation keep their template content.
+def _history_prompt(path: str, meta: dict, files: Dict[str, dict], extra: str = "") -> Tuple[str, str]:
+    owner = files[path]["owner"]
+    home = f"/home/{owner}"
+    existing = [p for p in files if p.startswith(home + "/") and files[p]["kind"] == "file"][:8]
+    system = (
+        "You are writing a Linux user's ~/.bash_history. Output ONLY shell "
+        "commands, one per line, 5-15 lines, no commentary or markdown fences. "
+        "Only reference files and directories that exist, only use standard "
+        "installed tools, no URLs, no secrets." + (f"\n{extra}" if extra else "")
+    )
+    user = (f"User: {owner}\nHome: {home}\nSome existing paths:\n"
+            + "\n".join(existing) + "\nWrite a plausible command history now.")
+    return system, user
+
+
+def _crontab_prompt(path: str, meta: dict, extra: str = "") -> Tuple[str, str]:
+    system = (
+        "You are writing /etc/crontab for a Linux server. Output ONLY crontab "
+        "lines (schedule, user, command), no commentary or markdown fences. "
+        "Reference only scripts that exist, no URLs, no secrets."
+        + (f"\n{extra}" if extra else "")
+    )
+    user = f"File: {path}\nWrite a short, plausible crontab now."
+    return system, user
+
+
+def _check_system_content(text: str) -> Optional[str]:
+    """Surface checks for shell/config content (NOT the 5-60-line prose rule).
+
+    Semantic coherence (history references, cron scripts) is enforced later by
+    the bundle validator, so this only blocks fences, giveaways and secrets.
+    """
+    from persona.validator import GIVEAWAY_TERMS, SECRET_PATTERNS
+    if not text or not text.strip():
+        return "empty"
+    if "```" in text:
+        return "code fence"
+    low = text.lower()
+    for term in GIVEAWAY_TERMS:
+        if term in low:
+            return f"giveaway term '{term}'"
+    for _rid, pat in SECRET_PATTERNS:
+        if pat.search(text):
+            return "secret-like string"
+    if len(text.encode("utf-8")) > MAX_CONTENT_BYTES:
+        return "too large"
+    return None
+
+
+def fill_targets(llm: Optional[LLMFn], files: Dict[str, dict],
+                 targets: Dict[str, dict], meta: dict,
+                 *, extra_instruction: str = "") -> Tuple[set, set]:
+    """G4: fill each target via the LLM, checked per kind. Returns
+    ``(llm_paths, template_paths)``; anything rejected keeps its template.
+
+    Kinds: ``prose`` (Nov ``validate_content`` rules), ``history`` and
+    ``crontab`` (surface checks only — the bundle validator enforces their
+    coherence through the G5 repair loop).
     """
     llm_paths: set = set()
     template_paths: set = set()
     hostname = meta["hostname"]
     primary_user = meta["human_users"][0] if meta["human_users"] else "root"
-    for item in plan:
-        path, purpose = item["path"], item["purpose"]
+
+    for path, spec in targets.items():
+        kind, purpose = spec["kind"], spec.get("purpose", "")
         if llm is None:
             template_paths.add(path)
             continue
         owner = files[path]["owner"]
         try:
-            system, user = _fill_prompt(path, purpose, meta, extra_instruction)
-            raw_text = llm(system, user)
-            cleaned = clean_content(raw_text)
-            reason = validate_content(cleaned, owner if owner in meta["human_users"] else primary_user, hostname)
-            if reason is None and len(cleaned.encode("utf-8")) <= MAX_CONTENT_BYTES:
+            if kind == "history":
+                system, user = _history_prompt(path, meta, files, extra_instruction)
+            elif kind == "crontab":
+                system, user = _crontab_prompt(path, meta, extra_instruction)
+            else:
+                system, user = _prose_prompt(path, purpose, meta, extra_instruction)
+
+            cleaned = clean_content(llm(system, user))
+
+            if kind == "prose":
+                check_user = owner if owner in meta["human_users"] else primary_user
+                reason = validate_content(cleaned, check_user, hostname)
+                if reason is None and len(cleaned.encode("utf-8")) > MAX_CONTENT_BYTES:
+                    reason = "too large"
+            else:
+                reason = _check_system_content(cleaned)
+
+            if reason is None:
                 files[path]["content"] = cleaned
                 files[path]["size"] = len(cleaned.encode("utf-8"))
                 llm_paths.add(path)
             else:
                 template_paths.add(path)
-                logger.info("content for %s rejected: %s", path, reason or "too large")
+                logger.info("content for %s (%s) rejected: %s", path, kind, reason)
         except Exception as exc:
             template_paths.add(path)
             logger.info("content fill for %s failed: %s", path, exc)
@@ -621,14 +688,27 @@ def generate_bundle(
         logger.info("plan rejected, dropping offending entries: %s", plan_errors)
         plan = [p for p in plan if p["path"] in raw["files"] and p["path"].startswith("/")]
 
-    llm_paths, template_paths = fill_contents(llm, raw["files"], plan, meta)  # G4
+    # Build kind-aware targets: prose (from the plan) + the LLM-generated system
+    # files (.bash_history per user, /etc/crontab). All are code-checked by the
+    # bundle validator in G5.
+    targets: Dict[str, dict] = {p["path"]: {"kind": "prose", "purpose": p["purpose"]}
+                                for p in plan}
+    for p in raw["files"]:
+        if p.endswith(".bash_history"):
+            targets[p] = {"kind": "history", "purpose": "shell command history"}
+    if "/etc/crontab" in raw["files"]:
+        targets["/etc/crontab"] = {"kind": "crontab", "purpose": "system crontab"}
+
+    prose_paths = {p for p, s in targets.items() if s["kind"] == "prose"}
+
+    llm_paths, template_paths = fill_targets(llm, raw["files"], targets, meta)  # G4
 
     # G5 — validate, repair, fallback
     repair_errors: List[List[str]] = []
     fallback_used = llm is None or bool(template_paths)
     rounds = 0
 
-    errors = validate(raw, now_epoch=now_epoch)
+    errors = validate(raw, now_epoch=now_epoch, prose_paths=prose_paths)
     repair_errors.append(_err_strings(errors))
 
     while errors and rounds < max_repair_rounds and llm is not None:
@@ -637,11 +717,11 @@ def generate_bundle(
         if not failing:
             break  # nothing LLM-written is to blame; go straight to fallback
         feedback = "Previous attempt failed these checks: " + "; ".join(_err_strings(errors))
-        subplan = [p for p in plan if p["path"] in failing]
-        new_llm, new_tmpl = fill_contents(llm, raw["files"], subplan, meta,
+        subtargets = {p: targets[p] for p in failing if p in targets}
+        _new_llm, new_tmpl = fill_targets(llm, raw["files"], subtargets, meta,
                                           extra_instruction=feedback)
         template_paths |= new_tmpl
-        errors = validate(raw, now_epoch=now_epoch)
+        errors = validate(raw, now_epoch=now_epoch, prose_paths=prose_paths)
         repair_errors.append(_err_strings(errors))
 
     if errors:
@@ -649,10 +729,10 @@ def generate_bundle(
         # every LLM-written file) to its skeleton content.
         fallback_used = True
         _revert_to_template(raw["files"], skeleton_files, _failing_file_paths(errors))
-        errors = validate(raw, now_epoch=now_epoch)
+        errors = validate(raw, now_epoch=now_epoch, prose_paths=prose_paths)
         if errors:
             _revert_to_template(raw["files"], skeleton_files, set(llm_paths))
-            errors = validate(raw, now_epoch=now_epoch)
+            errors = validate(raw, now_epoch=now_epoch, prose_paths=prose_paths)
         repair_errors.append(_err_strings(errors))
 
     # provenance
@@ -709,6 +789,54 @@ def load_bundle(path: str | Path) -> PersonaBundle:
 # ---------------------------------------------------------------------------
 # Default (real) LLM function — reuses the Nov provider chain
 # ---------------------------------------------------------------------------
+
+def generate_freeform(gi: GenInput, llm: LLMFn,
+                      now_epoch: Optional[int] = None) -> Tuple[list, Optional[dict]]:
+    """Baseline (P3.1): ask the LLM for the ENTIRE bundle as JSON in one call,
+    with NO skeleton, NO templates, NO repair and NO fallback, then run the
+    validator once. Returns ``(first_pass_errors, raw_or_None)``.
+
+    This exists only to measure how much the structured pipeline buys us; it is
+    never used to produce a real persona.
+    """
+    system = (
+        "You output ONLY a single JSON object for a Linux honeypot persona "
+        "bundle — no prose, no markdown fences. It must match this schema:\n"
+        "{\n"
+        "  persona_version:int=1, seed:int, server_type:str, flavour:str,\n"
+        "  identity:{hostname,fqdn,distro,distro_version,kernel,arch,cpu_model,"
+        "cores:int,mem_mb:int,disk_gb:int,timezone},\n"
+        "  time_model:{install_epoch:int,last_boot_epoch:int,clock_skew_s:int},\n"
+        "  users:[{name,uid:int,gid:int,home,shell,groups:[str],sudo:bool,created_epoch:int}],\n"
+        "  network:{interfaces:[{name,ip,netmask,mac}],listening:[{port:int,proto,service}],"
+        "routes:[str],dns:[str]},\n"
+        "  packages:[{name,version}],\n"
+        "  services:[{name,unit,port:int|null,process_cmdline,user,config_paths:[str]}],\n"
+        "  processes:[{pid_class,user,cmdline,cpu_profile}],\n"
+        "  cron:[{user,schedule,command}],\n"
+        "  files:{\"/abs/path\":{kind:'file'|'dir',mode,owner,mtime:int,size:int,content}},\n"
+        "  honeytokens:[{path,kind,template}],\n"
+        "  provenance:{generator_model,prompt_hash,validator_version,repair_rounds:int,"
+        "fallback_used:bool,repair_errors:[]},\n"
+        "  content_hash:str\n"
+        "}\n"
+        "Make it internally consistent: every user has a home dir in files, every "
+        "service config path exists in files, file owners are real users, epochs "
+        "are in the past, no secrets or honeypot/AI giveaways."
+    )
+    user = (f"server_type={gi.server_type.value} flavour={gi.flavour.value} "
+            f"seed={gi.seed} org={gi.org}\nReturn the JSON bundle now.")
+    text = clean_content(llm(system, user)).strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        text = text.split("\n", 1)[1] if "\n" in text else text
+    try:
+        raw = json.loads(text)
+    except Exception:
+        from persona.validator import RuleError
+        return [RuleError("schema", "schema.json_parse", "<root>", "LLM did not return valid JSON")], None
+    return validate(raw, now_epoch=now_epoch), raw
+
 
 def default_llm() -> Optional[LLMFn]:
     """Return an ``LLMFn`` backed by the Nov provider chain, or ``None`` if no
