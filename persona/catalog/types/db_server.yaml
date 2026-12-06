@@ -1,0 +1,43 @@
+# Database server type catalog (structure only — plan §3.2).
+# Ubuntu 22.04 LTS PostgreSQL host. Versions are real Jammy archive versions.
+server_type: db_server
+distro: ubuntu
+distro_version: "22.04"
+kernel: 5.15.0-91-generic
+arch: x86_64
+
+packages:
+  - { name: postgresql-14, version: "14.13-0ubuntu0.22.04.1" }
+  - { name: postgresql-client-14, version: "14.13-0ubuntu0.22.04.1" }
+  - { name: openssh-server, version: "1:8.9p1-3ubuntu0.6" }
+  - { name: systemd, version: "249.11-0ubuntu3.12" }
+  - { name: cron, version: "3.0pl1-137ubuntu3" }
+  - { name: sudo, version: "1.9.9-1ubuntu2.4" }
+
+services:
+  - name: sshd
+    unit: ssh.service
+    port: 22
+    process_cmdline: "/usr/sbin/sshd -D"
+    user: root
+    config_paths: ["/etc/ssh/sshd_config"]
+  - name: postgresql
+    unit: postgresql@14-main.service
+    port: 5432
+    process_cmdline: "/usr/lib/postgresql/14/bin/postgres -D /var/lib/postgresql/14/main -c config_file=/etc/postgresql/14/main/postgresql.conf"
+    user: postgres
+    config_paths:
+      - /etc/postgresql/14/main/postgresql.conf
+      - /etc/postgresql/14/main/pg_hba.conf
+  - name: cron
+    unit: cron.service
+    port: null
+    process_cmdline: "/usr/sbin/cron -f"
+    user: root
+    config_paths: ["/etc/crontab"]
+
+folder_layout:
+  - /var/lib/postgresql/14/main
+  - /etc/postgresql/14/main
+  - /var/log/postgresql
+  - /home

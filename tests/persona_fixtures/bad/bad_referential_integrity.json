@@ -1,0 +1,326 @@
+{
+  "persona_version": 1,
+  "seed": 20261206,
+  "server_type": "web_server",
+  "flavour": "none",
+  "identity": {
+    "hostname": "web-prod-01",
+    "fqdn": "web-prod-01.internal.example.com",
+    "distro": "ubuntu",
+    "distro_version": "22.04",
+    "kernel": "5.15.0-91-generic",
+    "arch": "x86_64",
+    "cpu_model": "Intel(R) Xeon(R) E5-2670 v3 @ 2.30GHz",
+    "cores": 4,
+    "mem_mb": 8192,
+    "disk_gb": 80,
+    "timezone": "UTC"
+  },
+  "time_model": {
+    "install_epoch": 1704067200,
+    "last_boot_epoch": 1793000000,
+    "clock_skew_s": 0
+  },
+  "users": [
+    {
+      "name": "root",
+      "uid": 0,
+      "gid": 0,
+      "home": "/root",
+      "shell": "/bin/bash",
+      "groups": [
+        "root"
+      ],
+      "sudo": true,
+      "created_epoch": 1704067200
+    },
+    {
+      "name": "www-data",
+      "uid": 33,
+      "gid": 33,
+      "home": "/var/www",
+      "shell": "/usr/sbin/nologin",
+      "groups": [
+        "www-data"
+      ],
+      "sudo": false,
+      "created_epoch": 1704067200
+    },
+    {
+      "name": "deploy",
+      "uid": 1000,
+      "gid": 1000,
+      "home": "/home/deploy",
+      "shell": "/bin/bash",
+      "groups": [
+        "deploy",
+        "sudo"
+      ],
+      "sudo": true,
+      "created_epoch": 1704067200
+    }
+  ],
+  "network": {
+    "interfaces": [
+      {
+        "name": "lo",
+        "ip": "127.0.0.1",
+        "netmask": "255.0.0.0",
+        "mac": null
+      },
+      {
+        "name": "eth0",
+        "ip": "10.0.0.12",
+        "netmask": "255.255.255.0",
+        "mac": "52:54:00:a1:b2:c3"
+      }
+    ],
+    "listening": [
+      {
+        "port": 22,
+        "proto": "tcp",
+        "service": "sshd"
+      },
+      {
+        "port": 80,
+        "proto": "tcp",
+        "service": "nginx"
+      },
+      {
+        "port": 443,
+        "proto": "tcp",
+        "service": "nginx"
+      }
+    ],
+    "routes": [
+      "default via 10.0.0.1 dev eth0"
+    ],
+    "dns": [
+      "10.0.0.2"
+    ]
+  },
+  "packages": [
+    {
+      "name": "nginx",
+      "version": "1.18.0-6ubuntu14.4"
+    },
+    {
+      "name": "openssh-server",
+      "version": "1:8.9p1-3ubuntu0.6"
+    },
+    {
+      "name": "systemd",
+      "version": "249.11-0ubuntu3.12"
+    },
+    {
+      "name": "cron",
+      "version": "3.0pl1-137ubuntu3"
+    },
+    {
+      "name": "sudo",
+      "version": "1.9.9-1ubuntu2.4"
+    },
+    {
+      "name": "openssl",
+      "version": "3.0.2-0ubuntu1.15"
+    }
+  ],
+  "services": [
+    {
+      "name": "sshd",
+      "unit": "ssh.service",
+      "port": 22,
+      "process_cmdline": "/usr/sbin/sshd -D",
+      "user": "root",
+      "config_paths": [
+        "/etc/ssh/sshd_config.MISSING"
+      ]
+    },
+    {
+      "name": "nginx",
+      "unit": "nginx.service",
+      "port": 80,
+      "process_cmdline": "nginx: master process /usr/sbin/nginx -g daemon on;",
+      "user": "root",
+      "config_paths": [
+        "/etc/nginx/nginx.conf"
+      ]
+    },
+    {
+      "name": "cron",
+      "unit": "cron.service",
+      "port": null,
+      "process_cmdline": "/usr/sbin/cron -f",
+      "user": "root",
+      "config_paths": [
+        "/etc/crontab"
+      ]
+    }
+  ],
+  "processes": [
+    {
+      "pid_class": "init",
+      "user": "root",
+      "cmdline": "/sbin/init",
+      "cpu_profile": "idle"
+    },
+    {
+      "pid_class": "daemon",
+      "user": "root",
+      "cmdline": "/usr/sbin/sshd -D",
+      "cpu_profile": "idle"
+    },
+    {
+      "pid_class": "daemon",
+      "user": "root",
+      "cmdline": "nginx: master process /usr/sbin/nginx -g daemon on;",
+      "cpu_profile": "idle"
+    },
+    {
+      "pid_class": "worker",
+      "user": "www-data",
+      "cmdline": "nginx: worker process",
+      "cpu_profile": "bursty"
+    },
+    {
+      "pid_class": "daemon",
+      "user": "root",
+      "cmdline": "/usr/sbin/cron -f",
+      "cpu_profile": "idle"
+    }
+  ],
+  "cron": [
+    {
+      "user": "root",
+      "schedule": "17 * * * *",
+      "command": "/usr/local/bin/logrotate.sh"
+    }
+  ],
+  "files": {
+    "/root": {
+      "kind": "dir",
+      "mode": "0700",
+      "owner": "root",
+      "mtime": 1704067200
+    },
+    "/home": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1704067200
+    },
+    "/home/deploy": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "deploy",
+      "mtime": 1770000000
+    },
+    "/var/www": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "www-data",
+      "mtime": 1712000000
+    },
+    "/var/www/html": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "www-data",
+      "mtime": 1770000000
+    },
+    "/etc": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1704067200
+    },
+    "/etc/ssh": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1712000000
+    },
+    "/etc/nginx": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1740000000
+    },
+    "/usr/local": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1704067200
+    },
+    "/usr/local/bin": {
+      "kind": "dir",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1712000000
+    },
+    "/var/www/html/index.html": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "www-data",
+      "mtime": 1770000000,
+      "size": 71,
+      "content": "<!doctype html>\n<html><body><h1>Welcome to nginx</h1></body></html>\n"
+    },
+    "/etc/ssh/sshd_config": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1712000000,
+      "size": 46,
+      "content": "Port 22\nPermitRootLogin prohibit-password\nUsePAM yes\n"
+    },
+    "/etc/nginx/nginx.conf": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1740000000,
+      "size": 90,
+      "content": "user www-data;\nworker_processes auto;\nhttp {\n  include /etc/nginx/mime.types;\n}\n"
+    },
+    "/etc/crontab": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "root",
+      "mtime": 1712000000,
+      "size": 52,
+      "content": "17 * * * * root /usr/local/bin/logrotate.sh\n"
+    },
+    "/usr/local/bin/logrotate.sh": {
+      "kind": "file",
+      "mode": "0755",
+      "owner": "root",
+      "mtime": 1740000000,
+      "size": 73,
+      "content": "#!/bin/bash\nfind /var/log -name '*.log' -mtime +7 -delete\n"
+    },
+    "/home/deploy/.bash_history": {
+      "kind": "file",
+      "mode": "0600",
+      "owner": "deploy",
+      "mtime": 1790000000,
+      "size": 110,
+      "content": "ls -la\ncd /var/www/html\nsystemctl status nginx\ncat /etc/nginx/nginx.conf\ncat /usr/local/bin/logrotate.sh\n"
+    },
+    "/home/deploy/README.md": {
+      "kind": "file",
+      "mode": "0644",
+      "owner": "deploy",
+      "mtime": 1770000000,
+      "size": 58,
+      "content": "Deployment notes for the web frontend. Owner: deploy.\n"
+    }
+  },
+  "honeytokens": [],
+  "provenance": {
+    "generator_model": null,
+    "prompt_hash": null,
+    "validator_version": "p2.1",
+    "repair_rounds": 0,
+    "fallback_used": false
+  },
+  "content_hash": "0000000000000000000000000000000000000000000000000000000000000000"
+}

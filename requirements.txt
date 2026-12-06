@@ -2,6 +2,7 @@
 python-dotenv>=1.0.0
 pydantic>=2.6.0
 pydantic-settings>=2.2.0
+PyYAML>=6.0            # persona/catalog YAML (P2)
 
 # LLM APIs (Module 3)
 anthropic>=0.25.0

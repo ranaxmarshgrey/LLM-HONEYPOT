@@ -1,0 +1,48 @@
+# File / backup server type catalog (structure only — plan §3.2).
+# Ubuntu 22.04 LTS Samba + NFS file share. Versions are real Jammy archive versions.
+server_type: file_server
+distro: ubuntu
+distro_version: "22.04"
+kernel: 5.15.0-91-generic
+arch: x86_64
+
+packages:
+  - { name: samba, version: "2:4.15.13+dfsg-0ubuntu1.6" }
+  - { name: nfs-kernel-server, version: "1:2.6.1-1ubuntu1.2" }
+  - { name: openssh-server, version: "1:8.9p1-3ubuntu0.6" }
+  - { name: systemd, version: "249.11-0ubuntu3.12" }
+  - { name: cron, version: "3.0pl1-137ubuntu3" }
+  - { name: sudo, version: "1.9.9-1ubuntu2.4" }
+  - { name: rsync, version: "3.2.7-0ubuntu0.22.04.2" }
+
+services:
+  - name: sshd
+    unit: ssh.service
+    port: 22
+    process_cmdline: "/usr/sbin/sshd -D"
+    user: root
+    config_paths: ["/etc/ssh/sshd_config"]
+  - name: smbd
+    unit: smbd.service
+    port: 445
+    process_cmdline: "/usr/sbin/smbd --foreground --no-process-group"
+    user: root
+    config_paths: ["/etc/samba/smb.conf"]
+  - name: nfs
+    unit: nfs-server.service
+    port: 2049
+    process_cmdline: "/usr/sbin/rpc.nfsd"
+    user: root
+    config_paths: ["/etc/exports"]
+  - name: cron
+    unit: cron.service
+    port: null
+    process_cmdline: "/usr/sbin/cron -f"
+    user: root
+    config_paths: ["/etc/crontab"]
+
+folder_layout:
+  - /srv/samba/share
+  - /srv/backups
+  - /etc/samba
+  - /home

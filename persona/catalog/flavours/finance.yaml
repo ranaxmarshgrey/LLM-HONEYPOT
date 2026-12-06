@@ -1,0 +1,32 @@
+# Finance flavour (decision_log_v1 D4).
+#
+# A flavour fills in CONTENT ONLY. It must NOT declare services, ports or
+# packages — those always come from the server type. The FlavourCatalog model
+# forbids unknown keys, so adding e.g. `ports:` or `services:` here is rejected
+# at load time (that is the "a flavour that changes ports is rejected" rule).
+name: finance
+applies_to:
+  - web_server
+  - db_server
+
+content_themes:
+  - quarterly financial reports
+  - ledger and reconciliation notes
+  - payment processing config (themed, non-functional)
+  - audit / compliance trail
+
+db_names:
+  - finledger
+  - payments_prod
+  - reconciliation
+
+folder_names:
+  - reports
+  - ledgers
+  - audit
+  - statements
+
+honeytoken_kinds:
+  - fake_db_credential
+  - fake_api_key
+  - fake_ssh_key
