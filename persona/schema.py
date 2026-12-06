@@ -214,6 +214,9 @@ class Provenance(BaseModel):
     validator_version: str
     repair_rounds: int = 0
     fallback_used: bool = False
+    # P3 (G5): the validator errors seen at the end of each repair round, as
+    # "rule_class/rule_id @ path" strings. Round 0 is the first-pass result.
+    repair_errors: List[List[str]] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
