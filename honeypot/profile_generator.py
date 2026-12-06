@@ -2,13 +2,17 @@
 
 Takes a profile dict (from setup_profile.py) and produces:
   - personas/profile.json — a full Persona that passes pydantic + validator
-  - personas/profile_escalation.json — two escalation stages for persona_switcher
 
 All identity strings (hostname, username, home, PS1, /etc/passwd, /etc/hostname,
 /etc/hosts, SSH key comments, log references) are derived from the profile.
 
 Home directory contents are themed by role + interests.
 Timestamps are deterministic from the profile seed.
+
+Note (P1): this generator used to also emit ``profile_escalation.json`` for the
+runtime persona switcher. Mid-session persona switching has been removed, so the
+escalation output and its builders are gone. The persona is loaded once at
+session start and never changes.
 """
 from __future__ import annotations
 
@@ -25,9 +29,12 @@ from honeypot.persona_validator import validate as _validate_persona
 def generate_profile_persona(
     profile: dict,
     persona_path: Path,
-    escalation_path: Path,
 ) -> None:
-    """Generate persona JSON and escalation JSON from a profile dict."""
+    """Generate persona JSON from a profile dict.
+
+    Writes a single validated ``profile.json``. (P1: no escalation stages are
+    produced any more — the persona is fixed for the session.)
+    """
     rng = random.Random(profile["seed"])
     now = datetime.now(tz=timezone.utc)
 
@@ -44,10 +51,6 @@ def generate_profile_persona(
 
     with open(persona_path, "w", encoding="utf-8") as fh:
         json.dump(persona_data, fh, indent=2, ensure_ascii=False)
-
-    escalation_data = _build_escalation(profile, rng, now)
-    with open(escalation_path, "w", encoding="utf-8") as fh:
-        json.dump(escalation_data, fh, indent=2, ensure_ascii=False)
 
 
 # ---------------------------------------------------------------------------
@@ -660,187 +663,3 @@ def _dir_in(fs, path, children, username, install_ts, rng, now):
     """Helper used inside build functions via lambda."""
     pass
 
-
-# ---------------------------------------------------------------------------
-# Escalation builder
-# ---------------------------------------------------------------------------
-
-def _build_escalation(profile: dict, rng: random.Random, now: datetime) -> dict:
-    username = profile["username"]
-    home = f"/home/{username}"
-    role = profile["role"]
-    role_desc = profile.get("role_description", "")
-    org = profile.get("org", "")
-    interests = profile.get("interests", [])
-
-    effective_role = role
-    if role == "other":
-        desc_lower = role_desc.lower()
-        if any(w in desc_lower for w in ("student", "university", "college", "academic")):
-            effective_role = "student"
-        elif any(w in desc_lower for w in ("developer", "engineer", "programmer", "devops")):
-            effective_role = "developer"
-        else:
-            effective_role = "generic"
-
-    if effective_role == "student":
-        stages = _student_escalation(username, home, org, interests, rng)
-    elif effective_role == "developer":
-        stages = _developer_escalation(username, home, org, interests, rng)
-    else:
-        stages = _generic_escalation(username, home, rng)
-
-    return {
-        "profile_role": effective_role,
-        "username": username,
-        "home": home,
-        "stages": stages,
-    }
-
-
-def _student_escalation(username: str, home: str, org: str, interests: list[str],
-                         rng: random.Random) -> list[dict]:
-    project = _slug(interests[0]) if interests else "capstone"
-    college_host = f"lab.{_slug(org)}.edu" if org else "lab.university.edu"
-
-    return [
-        {
-            "stage": 1,
-            "events": [
-                {"change_type": "add_directory", "path": f"{home}/projects/{project}/.git",
-                 "description": "Git directory appears", "phase": "seeding"},
-                {"change_type": "add_file", "path": f"{home}/projects/{project}/.env",
-                 "description": "Project .env with API keys",
-                 "content": f"# {project} config\nAPI_KEY=sk-proj-{''.join(rng.choices('abcdef0123456789', k=32))}\n"
-                            f"DATABASE_URL=sqlite:///db.sqlite3\nSECRET_KEY={''.join(rng.choices('ABCDEFGHIJKLMNOP', k=24))}\n",
-                 "phase": "seeding"},
-                {"change_type": "add_file", "path": f"{home}/.git-credentials",
-                 "description": "Stored git credentials",
-                 "content": f"https://{username}:ghp_{''.join(rng.choices('abcdefABCDEF0123456789', k=36))}@github.com\n",
-                 "phase": "building"},
-                {"change_type": "add_file", "path": f"{home}/projects/{project}/config.py",
-                 "description": "Config file with hardcoded secrets",
-                 "content": f'DB_PASSWORD = "student{rng.randint(100,999)}!"\nSMTP_PASS = "mailpass{rng.randint(100,999)}"\n',
-                 "phase": "completing"},
-            ],
-        },
-        {
-            "stage": 2,
-            "events": [
-                {"change_type": "add_directory", "path": f"{home}/.ssh",
-                 "description": "SSH directory appears", "phase": "seeding"},
-                {"change_type": "add_file", "path": f"{home}/.ssh/id_rsa",
-                 "description": "Private SSH key",
-                 "content": f"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUA{username}-key-fake-data-do-not-use\n-----END OPENSSH PRIVATE KEY-----\n",
-                 "phase": "seeding"},
-                {"change_type": "add_file", "path": f"{home}/.ssh/config",
-                 "description": "SSH config pointing to college lab",
-                 "content": f"Host lab\n  HostName {college_host}\n  User {username}\n  IdentityFile ~/.ssh/id_rsa\n\n"
-                            f"Host personal\n  HostName vps.example.com\n  User {username}\n",
-                 "phase": "building"},
-                {"change_type": "add_file", "path": f"{home}/.ssh/authorized_keys",
-                 "description": "Authorized keys file",
-                 "content": f"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyDataHere {username}@{college_host}\n",
-                 "phase": "building"},
-                {"change_type": "add_file", "path": f"{home}/Documents/portal-creds.txt",
-                 "description": "Saved portal credentials",
-                 "content": f"# Student Portal Login\nURL: https://portal.{_slug(org) + '.edu' if org else 'university.edu'}\n"
-                            f"Username: {username}\nPassword: {username}{rng.randint(2020,2026)}!\n",
-                 "phase": "completing"},
-            ],
-        },
-    ]
-
-
-def _developer_escalation(username: str, home: str, org: str, interests: list[str],
-                            rng: random.Random) -> list[dict]:
-    project = _slug(interests[0]) if interests else "webapp"
-
-    return [
-        {
-            "stage": 1,
-            "events": [
-                {"change_type": "add_file", "path": f"{home}/projects/{project}/.env",
-                 "description": "Project .env with database credentials",
-                 "content": f"DATABASE_URL=postgres://appuser:Pr0d-P@ss-{rng.randint(1000,9999)}@db.internal:5432/appdb\n"
-                            f"REDIS_URL=redis://:redis-{rng.randint(100,999)}@cache.internal:6379/0\n"
-                            f"JWT_SECRET={''.join(rng.choices('abcdefghijklmnopABCDEF0123456789', k=32))}\n",
-                 "phase": "seeding"},
-                {"change_type": "add_file", "path": f"{home}/projects/{project}/docker-compose.yml",
-                 "description": "Docker compose with DB credentials",
-                 "content": f"version: '3.8'\nservices:\n  app:\n    build: .\n    ports:\n      - '3000:3000'\n"
-                            f"  db:\n    image: postgres:15\n    environment:\n"
-                            f"      POSTGRES_PASSWORD: Pr0d-P@ss-{rng.randint(1000,9999)}\n",
-                 "phase": "building"},
-                {"change_type": "add_file", "path": f"{home}/.npmrc",
-                 "description": "NPM config with auth token",
-                 "content": f"//registry.npmjs.org/:_authToken=npm_{''.join(rng.choices('abcdefABCDEF0123456789', k=36))}\n",
-                 "phase": "completing"},
-            ],
-        },
-        {
-            "stage": 2,
-            "events": [
-                {"change_type": "add_directory", "path": f"{home}/.aws",
-                 "description": "AWS credentials directory", "phase": "seeding"},
-                {"change_type": "add_file", "path": f"{home}/.aws/credentials",
-                 "description": "AWS credentials",
-                 "content": f"[default]\naws_access_key_id = AKIA{''.join(rng.choices('ABCDEFGHIJKLMNOPQRSTUVWXYZ234567', k=16))}\n"
-                            f"aws_secret_access_key = {''.join(rng.choices('abcdefghijklmnopABCDEFGHIJKLMNOP+/0123456789', k=40))}\n",
-                 "phase": "seeding"},
-                {"change_type": "add_directory", "path": f"{home}/.ssh",
-                 "description": "SSH directory appears", "phase": "building"},
-                {"change_type": "add_file", "path": f"{home}/.ssh/id_ed25519",
-                 "description": "Private SSH key",
-                 "content": f"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUA{username}-ed25519-fake-do-not-use\n-----END OPENSSH PRIVATE KEY-----\n",
-                 "phase": "building"},
-                {"change_type": "add_file", "path": f"{home}/.ssh/config",
-                 "description": "SSH config to staging and prod",
-                 "content": f"Host staging\n  HostName staging.{_slug(org) + '.io' if org else 'example.io'}\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n\n"
-                            f"Host prod\n  HostName prod.{_slug(org) + '.io' if org else 'example.io'}\n  User deploy\n  IdentityFile ~/.ssh/id_ed25519\n  ProxyJump bastion\n",
-                 "phase": "completing"},
-                {"change_type": "add_file", "path": f"{home}/.kube/config",
-                 "description": "Kubernetes config",
-                 "content": f"apiVersion: v1\nclusters:\n- cluster:\n    server: https://k8s.internal:6443\n"
-                            f"    certificate-authority-data: LS0tLS1CRUd...\n  name: prod\n"
-                            f"users:\n- name: {username}\n  user:\n    token: eyJhbGciOi...\n",
-                 "phase": "completing"},
-            ],
-        },
-    ]
-
-
-def _generic_escalation(username: str, home: str, rng: random.Random) -> list[dict]:
-    return [
-        {
-            "stage": 1,
-            "events": [
-                {"change_type": "add_file", "path": f"{home}/Documents/passwords.txt",
-                 "description": "Exported password file",
-                 "content": f"# Password export — {username}\n"
-                            f"Gmail: {username}@gmail.com / {''.join(rng.choices('abcdefABCDEF0123!@#', k=12))}\n"
-                            f"Banking: user{rng.randint(100,999)} / {''.join(rng.choices('abcdefABCDEF0123!@#', k=14))}\n"
-                            f"VPN: {username} / vpn-{''.join(rng.choices('0123456789', k=6))}\n",
-                 "phase": "seeding"},
-                {"change_type": "add_file", "path": f"{home}/Documents/tax-2025.pdf.txt",
-                 "description": "Tax document notes",
-                 "content": f"Tax filing notes — {username}\nRefund: $3,{rng.randint(100,999)}\nSSN last four: {rng.randint(1000,9999)}\n",
-                 "phase": "completing"},
-            ],
-        },
-        {
-            "stage": 2,
-            "events": [
-                {"change_type": "add_directory", "path": f"{home}/.ssh",
-                 "description": "SSH directory appears", "phase": "seeding"},
-                {"change_type": "add_file", "path": f"{home}/.ssh/id_rsa",
-                 "description": "Private SSH key",
-                 "content": f"-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUA{username}-rsa-fake-do-not-use\n-----END OPENSSH PRIVATE KEY-----\n",
-                 "phase": "building"},
-                {"change_type": "add_file", "path": f"{home}/.ssh/config",
-                 "description": "SSH config file",
-                 "content": f"Host myserver\n  HostName vps.example.com\n  User {username}\n  IdentityFile ~/.ssh/id_rsa\n",
-                 "phase": "completing"},
-            ],
-        },
-    ]

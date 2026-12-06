@@ -3,6 +3,29 @@
 
 ---
 
+## 0. ACTIVE DESIGN DOCS & SCOPE RULE (read first)
+
+The persona subsystem is being redesigned. Two documents govern that work and
+**supersede the persona-switching parts of this file** (§5 Module 5, §6, §11
+Sprint 5) where they disagree:
+
+- `docs/design/persona_redesign_research_and_plan.md` — prior-art research and the
+  full phased plan (P1–P7).
+- `docs/design/decision_log_v1.md` — the team's approved decisions.
+
+**Precedence:** where the two design docs conflict, `decision_log_v1.md` wins.
+Where a design doc conflicts with this CLAUDE.md on the persona subsystem, the
+design docs win.
+
+**Scope discipline:** the redesign is delivered strictly one phase at a time on a
+branch per phase (`p1-...`, `p2-...`). Work only the phase you were asked for; do
+not begin a later phase (schema, catalog, validator, generation, cache, etc.)
+because it looks related. Key decisions already made: runtime mid-session persona
+switching is **removed** (P1); finance is a *flavour* of a server type, not its own
+persona; RL/adaptive thresholds are out of scope.
+
+---
+
 ## 1. PROJECT IDENTITY
 
 **Project Name:** Adaptive LLM-Powered Honeypot with Behavioural Mimicry and Threat-Intelligence–Driven Persona Switching

@@ -48,7 +48,6 @@ class SimpleSession:
     overlay: SessionOverlay = field(default_factory=SessionOverlay)
     threat_score: int = 0
     active_persona: str = "generic_linux"
-    persona_switch_count: int = 0
     patterns_detected: set = field(default_factory=set)
 
 

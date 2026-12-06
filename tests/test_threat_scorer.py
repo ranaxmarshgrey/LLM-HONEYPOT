@@ -22,7 +22,6 @@ from honeypot.threat_scorer import (
     EXACT_MATCH_SCORES,
     CommandCategory,
     PatternDetector,
-    PersonaSwitchDecider,
     ThreatDecision,
     ThreatLevel,
     ThreatScorer,
@@ -39,8 +38,6 @@ _Cat = CommandCategory
 class _StubSession:
     command_history: list = field(default_factory=list)
     threat_score: int = 0
-    active_persona: str = "generic_linux"
-    persona_switch_count: int = 0
     patterns_detected: set = field(default_factory=set)
 
 
@@ -699,187 +696,14 @@ class TestPatternDetection:
 
 
 # ===================================================================
-# 8. Persona switch decisions
+# 8. Persona switching removed in P1
 # ===================================================================
-
-class TestPersonaSwitchDecision:
-
-    def test_switch_to_dev_at_51(self):
-        scorer = ThreatScorer()
-        session = _StubSession(threat_score=48)
-        d = scorer.score_command("cat /etc/passwd", session)
-        if d.new_total_score >= 51:
-            assert d.trigger_persona_switch is True
-            assert d.switch_to_persona == "dev_workstation"
-
-    def test_switch_to_finance_at_81(self):
-        scorer = ThreatScorer()
-        session = _StubSession(threat_score=75, active_persona="dev_workstation",
-                               persona_switch_count=1)
-        d = scorer.score_command("cat /etc/shadow", session)
-        if d.new_total_score >= 81:
-            assert d.trigger_persona_switch is True
-            assert d.switch_to_persona == "finance_server"
-
-    def test_no_backward_switch(self):
-        decider = PersonaSwitchDecider()
-        should, target, _ = decider.should_switch(
-            current_persona="finance_server",
-            new_score=30,
-            switch_count=1,
-            patterns=[],
-        )
-        assert should is False
-
-    def test_max_two_switches(self):
-        decider = PersonaSwitchDecider()
-        should, target, _ = decider.should_switch(
-            current_persona="dev_workstation",
-            new_score=90,
-            switch_count=2,
-            patterns=[],
-        )
-        assert should is False
-
-    def test_no_switch_below_threshold(self):
-        scorer = ThreatScorer()
-        session = _StubSession(threat_score=10)
-        d = scorer.score_command("whoami", session)
-        assert d.trigger_persona_switch is False
-
-    def test_pattern_forces_switch(self):
-        decider = PersonaSwitchDecider()
-        should, target, reason = decider.should_switch(
-            current_persona="generic_linux",
-            new_score=30,
-            switch_count=0,
-            patterns=["download_and_execute"],
-        )
-        assert should is True
-        assert target == "dev_workstation"
-        assert "download_and_execute" in reason
-
-    def test_already_at_target_no_switch(self):
-        decider = PersonaSwitchDecider()
-        should, _, _ = decider.should_switch(
-            current_persona="dev_workstation",
-            new_score=55,
-            switch_count=1,
-            patterns=[],
-        )
-        assert should is False
-
-    def test_score_exactly_51_triggers_dev(self):
-        decider = PersonaSwitchDecider()
-        should, target, reason = decider.should_switch(
-            current_persona="generic_linux",
-            new_score=51,
-            switch_count=0,
-            patterns=[],
-        )
-        assert should is True
-        assert target == "dev_workstation"
-        assert "51" in reason
-
-    def test_score_50_does_not_trigger(self):
-        decider = PersonaSwitchDecider()
-        should, _, _ = decider.should_switch(
-            current_persona="generic_linux",
-            new_score=50,
-            switch_count=0,
-            patterns=[],
-        )
-        assert should is False
-
-    def test_score_exactly_81_triggers_finance(self):
-        decider = PersonaSwitchDecider()
-        should, target, reason = decider.should_switch(
-            current_persona="dev_workstation",
-            new_score=81,
-            switch_count=1,
-            patterns=[],
-        )
-        assert should is True
-        assert target == "finance_server"
-
-    def test_score_80_does_not_trigger_finance(self):
-        decider = PersonaSwitchDecider()
-        should, _, _ = decider.should_switch(
-            current_persona="dev_workstation",
-            new_score=80,
-            switch_count=1,
-            patterns=[],
-        )
-        assert should is False
-
-    def test_skip_dev_jump_straight_to_finance(self):
-        decider = PersonaSwitchDecider()
-        should, target, _ = decider.should_switch(
-            current_persona="generic_linux",
-            new_score=85,
-            switch_count=0,
-            patterns=[],
-        )
-        assert should is True
-        assert target == "finance_server"
-
-    def test_pattern_forces_dev_to_finance(self):
-        decider = PersonaSwitchDecider()
-        should, target, reason = decider.should_switch(
-            current_persona="dev_workstation",
-            new_score=40,
-            switch_count=1,
-            patterns=["credential_harvesting"],
-        )
-        assert should is True
-        assert target == "finance_server"
-        assert "credential_harvesting" in reason
-
-    def test_pattern_on_finance_no_switch(self):
-        decider = PersonaSwitchDecider()
-        should, _, _ = decider.should_switch(
-            current_persona="finance_server",
-            new_score=95,
-            switch_count=2,
-            patterns=["download_and_execute"],
-        )
-        assert should is False
-
-    def test_non_force_pattern_no_switch(self):
-        decider = PersonaSwitchDecider()
-        should, _, _ = decider.should_switch(
-            current_persona="generic_linux",
-            new_score=30,
-            switch_count=0,
-            patterns=["rapid_recon_burst"],
-        )
-        assert should is False
-
-    def test_reason_string_populated(self):
-        decider = PersonaSwitchDecider()
-        _, _, reason = decider.should_switch(
-            current_persona="generic_linux",
-            new_score=60,
-            switch_count=0,
-            patterns=[],
-        )
-        assert reason is not None
-        assert len(reason) > 10
-
-    def test_returns_three_tuple(self):
-        decider = PersonaSwitchDecider()
-        result = decider.should_switch(
-            current_persona="generic_linux",
-            new_score=10,
-            switch_count=0,
-            patterns=[],
-        )
-        assert isinstance(result, tuple)
-        assert len(result) == 3
-        should, target, reason = result
-        assert should is False
-        assert target is None
-        assert reason is None
+#
+# The threat scorer no longer decides persona switches. ``PersonaSwitchDecider``
+# and the ``trigger_persona_switch`` / ``switch_to_persona`` / ``switch_reason``
+# fields on ``ThreatDecision`` were removed. The scorer still scores every
+# command; the persona is now fixed at session start. The former
+# ``TestPersonaSwitchDecision`` suite was deleted (see the P1 removal log).
 
 
 # ===================================================================
@@ -930,7 +754,6 @@ class TestThreatDecisionModel:
         assert isinstance(d.previous_score, int)
         assert isinstance(d.new_total_score, int)
         assert isinstance(d.threat_level, ThreatLevel)
-        assert isinstance(d.trigger_persona_switch, bool)
         assert isinstance(d.patterns_detected, list)
         assert isinstance(d.is_first_of_category, bool)
 

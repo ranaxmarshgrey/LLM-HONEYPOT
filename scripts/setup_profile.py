@@ -3,7 +3,7 @@
 
 Collects user identity (name, username, role, org, interests) and writes
 ``profile.yaml``. Then calls the profile generator to produce
-``personas/profile.json`` and ``personas/profile_escalation.json``.
+``personas/profile.json``.
 
 Usage:
     python scripts/setup_profile.py                 # interactive prompts
@@ -22,6 +22,9 @@ import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
+
+from dotenv import load_dotenv
+load_dotenv(PROJECT_ROOT / ".env")
 
 _USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 _VALID_ROLES = {"student", "developer", "other"}
@@ -204,11 +207,9 @@ def main() -> None:
     from honeypot.profile_generator import generate_profile_persona
 
     persona_path = PROJECT_ROOT / "personas" / "profile.json"
-    escalation_path = PROJECT_ROOT / "personas" / "profile_escalation.json"
 
-    generate_profile_persona(profile, persona_path, escalation_path)
+    generate_profile_persona(profile, persona_path)
     print(f"  Generated {persona_path}")
-    print(f"  Generated {escalation_path}")
 
     # LLM content generation (optional)
     if use_llm:

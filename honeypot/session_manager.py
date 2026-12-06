@@ -58,11 +58,9 @@ class SessionState(BaseModel):
 
     threat_score: int = Field(ge=0, le=100, default=0)
     threat_level: ThreatLevel = ThreatLevel.LOW
+    # P1: the persona is fixed at session creation. Mid-session switching
+    # (and its transition bookkeeping) was removed.
     active_persona: str = "generic_linux"
-    persona_switch_count: int = 0
-    persona_transition_in_progress: bool = False
-    persona_transition_target: Optional[str] = None
-    persona_transition_steps_remaining: int = 0
 
     ip_reputation: Optional[IPReputationResult] = None
     patterns_detected: Set[str] = Field(default_factory=set)
@@ -187,58 +185,6 @@ class SessionManager:
 
         return decision
 
-    # -- persona switching --------------------------------------------------
-
-    def record_persona_switch(
-        self,
-        session_id: str,
-        target_persona: str,
-        transition_steps: int = 3,
-    ) -> None:
-        """Begin a gradual persona transition.
-
-        Does NOT reset session state (CLAUDE.md Rule 5).
-        """
-        session = self._sessions.get(session_id)
-        if session is None:
-            raise KeyError(f"No active session with id {session_id!r}")
-
-        if session.persona_transition_in_progress:
-            return
-
-        session.persona_switch_count += 1
-        session.persona_transition_in_progress = True
-        session.persona_transition_target = target_persona
-        session.persona_transition_steps_remaining = transition_steps
-
-        logger.info(
-            "Session %s: persona switch started %s -> %s (%d steps)",
-            session_id, session.active_persona, target_persona, transition_steps,
-        )
-
-    def complete_transition(self, session_id: str) -> None:
-        """Finalise the current persona transition.
-
-        Sets ``active_persona`` to the target and clears transition flags.
-        Only call this after all gradual steps have been applied.
-        """
-        session = self._sessions.get(session_id)
-        if session is None:
-            raise KeyError(f"No active session with id {session_id!r}")
-
-        if not session.persona_transition_in_progress:
-            return
-
-        session.active_persona = session.persona_transition_target  # type: ignore[assignment]
-        session.persona_transition_in_progress = False
-        session.persona_transition_target = None
-        session.persona_transition_steps_remaining = 0
-
-        logger.info(
-            "Session %s: persona transition complete -> %s",
-            session_id, session.active_persona,
-        )
-
     # -- teardown -----------------------------------------------------------
 
     def close_session(self, session_id: str) -> Dict[str, Any]:
@@ -264,7 +210,6 @@ class SessionManager:
             "final_threat_score": session.threat_score,
             "final_threat_level": session.threat_level.value,
             "final_persona": session.active_persona,
-            "persona_switch_count": session.persona_switch_count,
             "patterns_detected": sorted(session.patterns_detected),
             "categories_seen": sorted(session.categories_seen),
             "ip_reputation": {

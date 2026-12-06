@@ -88,8 +88,7 @@ GOOD_LLM_OUTPUT = (
 def student_persona(tmp_path):
     """Generate a student persona and return (persona_data, profile)."""
     persona_path = tmp_path / "profile.json"
-    escalation_path = tmp_path / "profile_escalation.json"
-    generate_profile_persona(_PROFILE_STUDENT, persona_path, escalation_path)
+    generate_profile_persona(_PROFILE_STUDENT, persona_path)
     with open(persona_path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
     return data, _PROFILE_STUDENT
@@ -98,8 +97,7 @@ def student_persona(tmp_path):
 @pytest.fixture
 def developer_persona(tmp_path):
     persona_path = tmp_path / "profile.json"
-    escalation_path = tmp_path / "profile_escalation.json"
-    generate_profile_persona(_PROFILE_DEVELOPER, persona_path, escalation_path)
+    generate_profile_persona(_PROFILE_DEVELOPER, persona_path)
     with open(persona_path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
     return data, _PROFILE_DEVELOPER
@@ -108,8 +106,7 @@ def developer_persona(tmp_path):
 @pytest.fixture
 def generic_persona(tmp_path):
     persona_path = tmp_path / "profile.json"
-    escalation_path = tmp_path / "profile_escalation.json"
-    generate_profile_persona(_PROFILE_GENERIC, persona_path, escalation_path)
+    generate_profile_persona(_PROFILE_GENERIC, persona_path)
     with open(persona_path, "r", encoding="utf-8") as fh:
         data = json.load(fh)
     return data, _PROFILE_GENERIC
@@ -464,15 +461,12 @@ class TestWithoutLlmContentIdentical:
     def test_no_llm_produces_identical_output(self, tmp_path):
         """Without --llm-content, output is byte-identical to template."""
         p1 = tmp_path / "a.json"
-        e1 = tmp_path / "a_esc.json"
         p2 = tmp_path / "b.json"
-        e2 = tmp_path / "b_esc.json"
 
-        generate_profile_persona(_PROFILE_STUDENT, p1, e1)
-        generate_profile_persona(_PROFILE_STUDENT, p2, e2)
+        generate_profile_persona(_PROFILE_STUDENT, p1)
+        generate_profile_persona(_PROFILE_STUDENT, p2)
 
         assert p1.read_bytes() == p2.read_bytes()
-        assert e1.read_bytes() == e2.read_bytes()
 
 
 class TestDisallowedFilesNeverSentToLlm:

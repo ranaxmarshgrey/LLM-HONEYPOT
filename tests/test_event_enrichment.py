@@ -183,8 +183,8 @@ class TestPersonaTransitionEvent:
         trans = [e for e in events if e["event_type"] == "persona_transition"]
         assert trans[0]["attacker_ip"] == "10.0.0.1"
 
-    def test_dispatcher_emits_transition_during_switch(self, log_path, monkeypatch):
-        """Drive threat score past 51 and confirm transition events appear."""
+    def test_dispatcher_never_emits_transition(self, log_path, monkeypatch):
+        """P1: driving the score past the old threshold emits NO transition event."""
         monkeypatch.delenv("HONEYPOT_PROFILE", raising=False)
         d = _make_dispatcher(log_path)
         heavy = [
@@ -194,16 +194,15 @@ class TestPersonaTransitionEvent:
         ]
         for cmd in heavy:
             _run(d, cmd)
-            if d.session.threat_score >= 51:
-                break
         for _ in range(8):
             _run(d, "ls")
 
+        assert d.session.threat_score >= 51, "sanity: score should cross old threshold"
         events = _read_events(log_path)
         transitions = [e for e in events if e["event_type"] == "persona_transition"]
-        assert len(transitions) >= 1
-        assert "paths_added" in transitions[0]
-        assert transitions[0]["from_stage"] == "generic_linux"
+        assert transitions == [], (
+            f"No persona_transition events should be emitted in P1, got {transitions}"
+        )
 
 
 # ---------------------------------------------------------------------------

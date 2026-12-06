@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 import re
 from enum import Enum
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -64,10 +64,6 @@ class ThreatDecision(BaseModel):
     previous_score: int = Field(ge=0, le=100)
     new_total_score: int = Field(ge=0, le=100)
     threat_level: ThreatLevel
-
-    trigger_persona_switch: bool = False
-    switch_to_persona: Optional[str] = None
-    switch_reason: Optional[str] = None
 
     patterns_detected: List[str] = Field(default_factory=list)
     is_first_of_category: bool = False
@@ -340,10 +336,6 @@ def _threat_level_from_score(score: int) -> ThreatLevel:
     return ThreatLevel.CRITICAL
 
 
-_PERSONA_ORDER = ["generic_linux", "dev_workstation", "finance_server"]
-_PROFILE_ORDER = ["profile", "profile_stage_1", "profile_stage_2"]
-
-
 # ---------------------------------------------------------------------------
 # Pattern detector
 # ---------------------------------------------------------------------------
@@ -459,78 +451,6 @@ class PatternDetector:
 
 
 # ---------------------------------------------------------------------------
-# Persona switch decider
-# ---------------------------------------------------------------------------
-
-class PersonaSwitchDecider:
-    """Decides whether and where to switch personas based on threat state.
-
-    Rules:
-        1. Never switch backward (finance -> dev -> generic is forbidden).
-        2. Max 2 switches per session to avoid suspicion.
-        3. Certain dangerous patterns force an immediate step-up.
-    """
-
-    MAX_SWITCHES = 2
-
-    def should_switch(
-        self,
-        current_persona: str,
-        new_score: int,
-        switch_count: int,
-        patterns: List[str],
-    ) -> Tuple[bool, Optional[str], Optional[str]]:
-        """Evaluate whether a persona switch is needed.
-
-        Args:
-            current_persona: The currently active persona name.
-            new_score: Cumulative threat score after the latest command.
-            switch_count: How many switches have already occurred.
-            patterns: Pattern names detected this command.
-
-        Returns:
-            ``(should_switch, target_persona, reason)``
-        """
-        if switch_count >= self.MAX_SWITCHES:
-            return False, None, None
-
-        is_profile = current_persona in _PROFILE_ORDER
-        order = _PROFILE_ORDER if is_profile else _PERSONA_ORDER
-
-        current_idx = (
-            order.index(current_persona) if current_persona in order else 0
-        )
-
-        if new_score >= 81 and current_idx < 2:
-            target = order[2]
-            return (
-                True,
-                target,
-                f"Critical threat score ({new_score}) -- escalating to high-value target",
-            )
-
-        if new_score >= 51 and current_idx < 1:
-            target = order[1]
-            return (
-                True,
-                target,
-                f"High threat score ({new_score}) -- escalating to enriched environment",
-            )
-
-        force_patterns = {
-            "download_and_execute",
-            "credential_harvesting",
-            "privilege_escalation_chain",
-        }
-        for p in patterns:
-            if p in force_patterns and current_idx < 2:
-                target = order[min(current_idx + 1, 2)]
-                return True, target, f"Dangerous pattern detected: {p}"
-
-        return False, None, None
-
-
-# ---------------------------------------------------------------------------
 # ThreatScorer -- main entry point
 # ---------------------------------------------------------------------------
 
@@ -546,7 +466,6 @@ class ThreatScorer:
 
     def __init__(self) -> None:
         self._pattern_detector = PatternDetector()
-        self._switch_decider = PersonaSwitchDecider()
 
     def score_command(
         self,
@@ -558,9 +477,7 @@ class ThreatScorer:
         Args:
             raw_command: The raw string the attacker typed.
             session: Any object with ``command_history`` (list[dict]),
-                ``threat_score`` (int), ``active_persona`` (str),
-                ``persona_switch_count`` (int), and
-                ``patterns_detected`` (set[str]).
+                ``threat_score`` (int), and ``patterns_detected`` (set[str]).
 
         Returns:
             A fully populated ``ThreatDecision``.
@@ -568,8 +485,6 @@ class ThreatScorer:
         stripped = raw_command.strip()
         previous_score: int = getattr(session, "threat_score", 0)
         history: List[dict] = getattr(session, "command_history", [])
-        current_persona: str = getattr(session, "active_persona", "generic_linux")
-        switch_count: int = getattr(session, "persona_switch_count", 0)
         detected: set = getattr(session, "patterns_detected", set())
 
         category, base_delta = self._classify(stripped)
@@ -590,10 +505,6 @@ class ThreatScorer:
         }
         is_first = category.value not in seen_categories and category != _Cat.BENIGN
 
-        should_switch, switch_target, switch_reason = self._switch_decider.should_switch(
-            current_persona, new_score, switch_count, pattern_names,
-        )
-
         return ThreatDecision(
             command_raw=stripped,
             command_category=category,
@@ -601,9 +512,6 @@ class ThreatScorer:
             previous_score=previous_score,
             new_total_score=new_score,
             threat_level=threat_level,
-            trigger_persona_switch=should_switch,
-            switch_to_persona=switch_target,
-            switch_reason=switch_reason,
             patterns_detected=pattern_names,
             is_first_of_category=is_first,
         )
@@ -648,6 +556,4 @@ class _SessionLike:
     """Structural type hint for objects the scorer reads from."""
     command_history: List[dict]
     threat_score: int
-    active_persona: str
-    persona_switch_count: int
     patterns_detected: set

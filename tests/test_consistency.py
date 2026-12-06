@@ -399,55 +399,20 @@ class TestCrossMethodConsistency:
 
 
 # ---------------------------------------------------------------------------
-# 12. Persona switch preserves consistency
+# 12. Persona is immutable within a FakeFS instance (P1: no runtime switching)
 # ---------------------------------------------------------------------------
 
-class TestPersonaSwitch:
-    def test_switch_generic_to_dev(self) -> None:
+class TestPersonaImmutable:
+    def test_generic_persona_loads_fixed_identity(self) -> None:
         fs = FakeFS("generic_linux")
         assert fs.hostname == "web-srv-03"
 
-        fs.switch_persona("dev_workstation")
-        while fs.transition_pending:
-            fs.apply_transition_step()
-
-        assert fs.hostname == "dev-workstation-07"
-        errors = fs.validate_consistency()
-        assert errors == [], (
-            "consistency violations after switch:\n"
-            + "\n".join(f"  - {e}" for e in errors)
-        )
-
-    def test_switch_dev_to_finance(self) -> None:
-        fs = FakeFS("dev_workstation")
-        fs.switch_persona("finance_server")
-        while fs.transition_pending:
-            fs.apply_transition_step()
-
-        assert fs.hostname == "fin-db-prod-01"
-        errors = fs.validate_consistency()
-        assert errors == [], (
-            "consistency violations after switch:\n"
-            + "\n".join(f"  - {e}" for e in errors)
-        )
-
-    def test_transition_is_gradual(self) -> None:
+    def test_no_switch_api_present(self) -> None:
+        """Runtime persona switching was removed in P1."""
         fs = FakeFS("generic_linux")
-        fs.switch_persona("dev_workstation", steps=5)
-        assert fs.transition_steps_remaining == 5
-
-        fs.apply_transition_step()
-        assert fs.transition_steps_remaining == 4
-        assert fs.hostname == "dev-workstation-07"
-
-        while fs.transition_pending:
-            fs.apply_transition_step()
-        assert fs.transition_steps_remaining == 0
-        assert not fs.transition_pending
-
-    def test_no_step_when_complete(self) -> None:
-        fs = FakeFS("generic_linux")
-        assert fs.apply_transition_step() is False
+        assert not hasattr(fs, "switch_persona")
+        assert not hasattr(fs, "apply_transition_step")
+        assert not hasattr(fs, "transition_pending")
 
 
 # ---------------------------------------------------------------------------

@@ -37,7 +37,6 @@ from dictionary.command_handlers import SimpleSession
 from event_logging.session_logger import SessionLogger
 from honeypot.command_parser import parse_command
 from honeypot.fakefs import FakeFS
-from honeypot.persona_switcher import PersonaSwitcher
 from honeypot.response_engine import ResponseEngine
 
 logger = logging.getLogger(__name__)
@@ -101,10 +100,10 @@ class HoneypotCommandDispatcher:
             environment=dict(env),
         )
 
+        # P1: the persona is loaded once at session start and never changes.
+        # The threat scorer still runs, but it no longer drives the persona.
         self._persona_name = persona_name
         self._threat_score = 0
-        self._persona_switch_count = 0
-        self._switcher = PersonaSwitcher(transition_steps=5)
         self._start_time = time.monotonic()
         self._planted_paths: set = set()
 
@@ -179,11 +178,13 @@ class HoneypotCommandDispatcher:
 
         Pipeline per command:
             1. ResponseEngine produces (response, source, threat_decision)
-            2. If a persona transition is in progress, apply next changes
-            3. If threat_decision says switch AND no transition running, start one
-            4. Update session state (history, score, patterns)
-            5. Log the command with threat data
-            6. Return response to attacker
+            2. Update session state (history, score, patterns)
+            3. Log the command with threat data
+            4. Return response to attacker
+
+        Note (P1): the persona is fixed for the whole session. The threat
+        score is still computed and logged, but it no longer triggers any
+        persona change.
 
         Args:
             raw_input: Exactly what the attacker typed.
@@ -198,56 +199,11 @@ class HoneypotCommandDispatcher:
         )
         latency_ms = round((time.monotonic() - t0) * 1000)
 
-        # 2. If transition in progress, drip next changes into overlay
-        if self._switcher.is_transitioning():
-            applied = self._switcher.apply_next_changes(self._session.overlay)
-            transition_paths: list = []
-            for event in applied:
-                if event.change_type == "add_process":
-                    self._fakefs.add_session_process({"command": event.path})
-                if event.change_type in ("add_file", "update_file"):
-                    self._planted_paths.add(event.path)
-                transition_paths.append(event.path)
-
-            if applied and self._switcher.state:
-                self._logger.log_persona_transition(
-                    session_id=self._session_id,
-                    from_stage=self._switcher.state.from_persona,
-                    to_stage=self._switcher.state.to_persona,
-                    phase=self._switcher.state.phase.value,
-                    paths_added=transition_paths,
-                )
-
-        # 3. If scorer says switch and no transition running, start one
-        if (
-            decision.trigger_persona_switch
-            and decision.switch_to_persona
-            and not self._switcher.is_transitioning()
-        ):
-            from_p = self._persona_name
-            started = self._switcher.initiate_switch(
-                self._session_id,
-                self._persona_name,
-                decision.switch_to_persona,
-                decision.switch_reason or "threat threshold",
-            )
-            if started:
-                self._persona_switch_count += 1
-                logger.info(
-                    "Session %s: persona transition started %s -> %s (reason: %s)",
-                    self._session_id,
-                    self._persona_name,
-                    decision.switch_to_persona,
-                    decision.switch_reason,
-                )
-            self._persona_name = decision.switch_to_persona
-
-        # 4. Update session state
+        # 2. Update session state
         self._threat_score = max(self._threat_score, decision.new_total_score)
 
-        # Keep session object in sync so ThreatScorer's guards work
+        # Keep the session's persona name in sync (fixed for the session).
         self._session.active_persona = self._persona_name
-        self._session.persona_switch_count = self._persona_switch_count
 
         self._session.command_history.append({
             "raw": raw_input.strip(),
@@ -262,13 +218,13 @@ class HoneypotCommandDispatcher:
             self._session.patterns_detected.add(p)
         self._session.threat_score = self._threat_score
 
-        # 5. Map finer-grained log source
+        # 3. Map finer-grained log source
         parsed = parse_command(raw_input.strip())
         log_source = _SOURCE_TO_LOG_SOURCE.get(source, "error")
         if source == "fast_path" and parsed.binary in _FILE_READ_COMMANDS:
             log_source = "fakefs"
 
-        # 6. Log command with latency
+        # 4. Log command with latency
         self._logger.log_command(
             session_id=self._session_id,
             command=raw_input.strip(),
@@ -283,7 +239,8 @@ class HoneypotCommandDispatcher:
             patterns_detected=decision.patterns_detected or None,
         )
 
-        # 7. Detect decoy access
+        # 5. Detect decoy/honeytoken access (no paths are planted in P1, but
+        #    the mechanism stays for the honeytoken add-on in a later phase)
         if self._planted_paths and parsed.binary in _DECOY_CHECK_COMMANDS:
             decoy_hit = self._check_decoy_access(parsed)
             if decoy_hit:

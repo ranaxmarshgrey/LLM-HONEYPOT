@@ -199,7 +199,6 @@ class FakeFS:
         self._persona_name = persona_name
         self._persona: Persona = self._load(persona_name)
         self._raw: dict = self._load_raw(persona_name)
-        self._transition_queue: List[dict] = []
         self._session_processes: List[ProcessInfo] = []
         self._session_hostname: Optional[str] = None
 
@@ -617,66 +616,6 @@ class FakeFS:
         return _validate_persona(self._raw, now)
 
     # ------------------------------------------------------------------
-    # Persona switching — gradual merge (Sprint 5 delivery, skeleton here)
-    # ------------------------------------------------------------------
-
-    def switch_persona(self, new_persona_name: str, steps: int = 5) -> None:
-        """Begin a gradual transition to a new persona.
-
-        The switch is spread over *steps* calls to ``apply_transition_step()``
-        so that the attacker sees incremental changes (new files, new processes)
-        rather than a jarring full reset (CLAUDE.md §5, persona switching rules).
-
-        Session-level state (command_history, threat_score, session_id) is NOT
-        owned by FakeFS — the Session Manager preserves those independently.
-
-        Args:
-            new_persona_name: Basename of the target persona JSON.
-            steps: Number of gradual steps (default 5).
-
-        Raises:
-            FileNotFoundError: target persona JSON missing.
-            pydantic.ValidationError: target persona invalid.
-            ValueError: target persona has consistency violations.
-        """
-        new_persona = self._load(new_persona_name)
-        new_raw = self._load_raw(new_persona_name)
-
-        self._transition_queue = self._plan_transition(
-            self._persona, self._raw,
-            new_persona, new_raw,
-            steps,
-        )
-        logger.info(
-            "persona switch queued: %s -> %s (%d steps)",
-            self._persona_name, new_persona_name, len(self._transition_queue),
-        )
-        self._persona_name = new_persona_name
-
-    def apply_transition_step(self) -> bool:
-        """Apply the next incremental transition step.
-
-        Returns:
-            True if a step was applied, False if the transition is complete
-            (queue empty).
-        """
-        if not self._transition_queue:
-            return False
-
-        patch = self._transition_queue.pop(0)
-        self._apply_patch(patch)
-        return True
-
-    @property
-    def transition_pending(self) -> bool:
-        """True while gradual persona switch has unapplied steps."""
-        return len(self._transition_queue) > 0
-
-    @property
-    def transition_steps_remaining(self) -> int:
-        return len(self._transition_queue)
-
-    # ------------------------------------------------------------------
     # LLM context summary — used by the Response Engine prompt builder
     # ------------------------------------------------------------------
 
@@ -754,116 +693,6 @@ class FakeFS:
     def _format_long_entry(self, path: str, entry: FileEntry) -> str:
         name = path.rsplit("/", 1)[-1] or "/"
         return self._format_long_line(name, entry)
-
-    # ------------------------------------------------------------------
-    # Gradual transition planner + applier
-    # ------------------------------------------------------------------
-
-    def _plan_transition(
-        self,
-        old: Persona, old_raw: dict,
-        new: Persona, new_raw: dict,
-        steps: int,
-    ) -> List[dict]:
-        """Break a persona switch into incremental patches.
-
-        Strategy:
-          Step 1  — update system info (hostname, OS, kernel).
-          Step 2  — add new users, update /etc/passwd and /etc/shadow.
-          Step 3  — add new processes.
-          Step 4  — merge new filesystem entries (files, directories).
-          Step 5  — update network state (open ports, interfaces, connections),
-                    remove old-persona–only entries.
-
-        Each "patch" is a dict with keys that map to sections of the Persona.
-        """
-        patches: List[dict] = []
-
-        patches.append({
-            "type": "system",
-            "system": new_raw["system"],
-            "environment_defaults": new_raw.get("environment_defaults", {}),
-        })
-
-        patches.append({
-            "type": "users",
-            "users": new_raw["users"],
-        })
-
-        patches.append({
-            "type": "processes",
-            "processes": new_raw["processes"],
-        })
-
-        new_fs = new_raw["filesystem"]
-        old_fs = old_raw["filesystem"]
-        added_paths = {p: new_fs[p] for p in new_fs if p not in old_fs}
-        updated_paths = {
-            p: new_fs[p] for p in new_fs
-            if p in old_fs and new_fs[p] != old_fs[p]
-        }
-        patches.append({
-            "type": "filesystem",
-            "add": added_paths,
-            "update": updated_paths,
-            "filesystem_full": new_fs,
-        })
-
-        patches.append({
-            "type": "network",
-            "network": new_raw["network"],
-            "disk": new_raw["disk"],
-            "memory": new_raw["memory"],
-        })
-
-        if len(patches) < steps:
-            while len(patches) < steps:
-                patches.append({"type": "noop"})
-        elif len(patches) > steps:
-            patches = patches[:steps - 1] + [self._merge_patches(patches[steps - 1:])]
-
-        return patches
-
-    @staticmethod
-    def _merge_patches(patches: List[dict]) -> dict:
-        merged: dict = {"type": "merged"}
-        for p in patches:
-            merged.update(p)
-        merged["type"] = "merged"
-        return merged
-
-    def _apply_patch(self, patch: dict) -> None:
-        ptype = patch.get("type", "noop")
-        raw = self._raw
-
-        if ptype == "noop":
-            return
-
-        if "system" in patch:
-            raw["system"] = patch["system"]
-        if "environment_defaults" in patch:
-            raw["environment_defaults"] = patch["environment_defaults"]
-        if "users" in patch:
-            raw["users"] = patch["users"]
-        if "processes" in patch:
-            raw["processes"] = patch["processes"]
-        if "network" in patch:
-            raw["network"] = patch["network"]
-        if "disk" in patch:
-            raw["disk"] = patch["disk"]
-        if "memory" in patch:
-            raw["memory"] = patch["memory"]
-
-        if "filesystem_full" in patch:
-            raw["filesystem"] = patch["filesystem_full"]
-        elif ptype == "filesystem":
-            fs = raw["filesystem"]
-            for path, entry in patch.get("add", {}).items():
-                fs[path] = entry
-            for path, entry in patch.get("update", {}).items():
-                fs[path] = entry
-
-        self._persona = Persona.model_validate(raw)
 
     # ------------------------------------------------------------------
     # Filesystem path helpers used by command handlers

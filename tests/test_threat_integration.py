@@ -175,17 +175,22 @@ class TestTwentyCommandSession:
 
         assert scores[-1] == 100, f"Expected max score 100, got {scores[-1]}"
 
-    def test_persona_switch_triggered_during_session(self):
-        """At least one persona switch should fire during the 20-command sequence."""
+    def test_persona_never_switches_during_session(self):
+        """P1: the persona must stay fixed through the whole 20-command attack."""
         disp = create_dispatcher(persona_name="generic_linux", login_user="root")
-        switch_triggered = False
+        start_persona = disp.persona_name
+        start_hostname = disp.fakefs.hostname
 
         for cmd, _ in ATTACK_SEQUENCE:
             disp.dispatch(cmd)
-            if disp._persona_switch_count > 0:
-                switch_triggered = True
+            assert disp.persona_name == start_persona, (
+                f"Persona changed to {disp.persona_name} after {cmd!r}; P1 forbids it"
+            )
 
-        assert switch_triggered, "No persona switch triggered during 20-command attack"
+        assert disp.fakefs.hostname == start_hostname
+        assert disp.session.threat_score >= 51, (
+            "Sanity: this sequence should still push the score past the old threshold"
+        )
 
     def test_category_distribution(self):
         """The 20-command sequence should hit at least 4 different categories."""
