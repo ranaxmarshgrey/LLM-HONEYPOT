@@ -158,6 +158,7 @@ def main() -> None:
         logger_name="interactive_session",
     )
     dispatcher = create_dispatcher(
+        runtime=True,
         attacker_ip=attacker_ip,
         attacker_port=random.randint(30000, 60000),
         persona_name=args.persona,

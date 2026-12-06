@@ -180,6 +180,21 @@ class HoneypotCommandDispatcher:
             attacker_port=attacker_port,
         )
 
+        # P6: ATT&CK mapper, session classifier, per-IP honeytokens, canary.
+        from honeypot.attack import default_mapper
+        from honeypot.classifier import SessionClassifier
+        from honeypot import honeytokens as _honeytokens
+        self._mapper = default_mapper()
+        self._classifier = SessionClassifier(clock=clock)
+        self.channel = "interactive"          # ssh_server sets "exec" for exec channels
+        self._session_label = ""
+        if self._bundle is not None and self._bundle.honeytokens:
+            try:
+                _honeytokens.issue_for_ip(self._bundle, self._store, attacker_ip,
+                                          self._session.overlay)
+            except Exception:
+                logger.debug("honeytoken issue failed", exc_info=True)
+
     def _pick_primary_user(self):
         """Select the first interactive (non-system) non-root user."""
         for u in self._fakefs.persona.users:
@@ -339,7 +354,28 @@ class HoneypotCommandDispatcher:
                     command=raw_input.strip(),
                 )
 
-        # 6. Emit the per-command trace record (P4a).
+        # 6. P6: ATT&CK techniques, honeytoken reuse, AI-agent canary, classify.
+        from honeypot import canary as _canary, honeytokens as _honeytokens
+        technique_ids = self._mapper.techniques_for_command(raw_input)
+        for tid in self._mapper.map_scorer_patterns(decision.patterns_detected):
+            if tid not in technique_ids:
+                technique_ids.append(tid)
+
+        canary_hit = _canary.enabled() and _canary.triggered(raw_input)
+        if canary_hit:
+            self._store.log_event(self._attacker_ip, "canary_trigger", raw_input.strip()[:80])
+
+        reuse = _honeytokens.detect_in_command(
+            self._store, self._attacker_ip, raw_input, self._session_id)
+        if reuse:
+            self._logger.log_decoy_access(
+                session_id=self._session_id, path=reuse["path"],
+                command=raw_input.strip())
+
+        self._classifier.observe(raw_input, channel=self.channel, canary=canary_hit)
+        self._session_label = self._classifier.classify()
+
+        # 7. Emit the per-command trace record.
         if l1_segments is not None:
             segments, handlers = l1_segments, l1_handlers
         else:
@@ -354,11 +390,14 @@ class HoneypotCommandDispatcher:
             raw_cmd=raw_input.strip(),
             segments=segments,
             handlers=handlers,
+            channel=self.channel,
             fs_paths_touched=l1_paths,
             overlay_write=parsed.binary in ("touch", "mkdir", "rm", "cp", "mv"),
             latency_ms=latency_ms,
             matched_patterns=list(decision.patterns_detected or []),
             l0_flags=l0_flags,
+            attack_technique_ids=technique_ids,
+            session_label=self._session_label,
         )
 
         return response, source
@@ -380,11 +419,20 @@ class HoneypotCommandDispatcher:
                         return pp
         return None
 
+    @property
+    def session_label(self) -> str:
+        """Current classifier label (P6). Deprecated numeric threat score is not
+        surfaced here."""
+        return self._classifier.classify()
+
     def close(self) -> None:
-        """End this session. Emits a session_end log event."""
+        """End this session. Emits a session_end log event + the final label."""
         if self._closed:
             return
         self._closed = True
+        label = self._classifier.classify()
+        self._session_label = label
+        self._store.log_event(self._attacker_ip, "session_label", label)
         self._logger.log_session_end(session_id=self._session_id)
         if self._owns_trace:
             self._trace.close()

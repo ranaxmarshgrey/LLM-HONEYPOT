@@ -86,8 +86,50 @@ class StateStore:
                     bundle_hash TEXT, cache_key TEXT, output TEXT,
                     provenance TEXT, created REAL,
                     PRIMARY KEY(bundle_hash, cache_key));
+                CREATE TABLE IF NOT EXISTS honeytokens(
+                    ip TEXT, slot TEXT, path TEXT, kind TEXT, value TEXT,
+                    issued_ts REAL, PRIMARY KEY(ip, slot));
                 """
             )
+
+    # -- honeytokens (per-IP; P6 part 3) ------------------------------------
+
+    def honeytokens_for_ip(self, ip: str) -> List[dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM honeytokens WHERE ip=?", (ip,)).fetchall()
+            return [dict(r) for r in rows]
+
+    def issue_honeytoken(self, ip: str, slot: str, path: str, kind: str, value: str) -> str:
+        """Idempotent per (ip, slot): the same IP always gets the same value."""
+        with self._lock, self._db:
+            row = self._db.execute(
+                "SELECT value FROM honeytokens WHERE ip=? AND slot=?", (ip, slot)).fetchone()
+            if row:
+                return row["value"]
+            self._db.execute(
+                "INSERT INTO honeytokens(ip,slot,path,kind,value,issued_ts) VALUES(?,?,?,?,?,?)",
+                (ip, slot, path, kind, value, self._clock()))
+        self.log_event(ip, "honeytoken_issue", f"{kind}:{path}")
+        return value
+
+    def find_token_owner(self, value: str) -> Optional[dict]:
+        """Return the honeytoken row whose value appears in ``value`` (a command
+        string) — the first issued token that is a substring. None if none."""
+        if not value:
+            return None
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM honeytokens WHERE length(value) >= 6").fetchall()
+        for r in rows:
+            if r["value"] and r["value"] in value:
+                return dict(r)
+        return None
+
+    def find_token_by_exact(self, value: str) -> Optional[dict]:
+        with self._lock:
+            r = self._db.execute(
+                "SELECT * FROM honeytokens WHERE value=?", (value,)).fetchone()
+            return dict(r) if r else None
 
     # -- canonical cache (deployment-wide, bound to bundle content_hash) ----
     # Decision_log D2: "cache scope follows fact scope". Only PRE-WARMED,

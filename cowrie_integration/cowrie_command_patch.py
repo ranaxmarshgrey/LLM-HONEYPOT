@@ -60,6 +60,7 @@ def get_dispatcher(session_id: str, attacker_ip: str, attacker_port: int = 0):
     persona = os.environ.get("HONEYPOT_DEFAULT_PERSONA", "generic_linux")
 
     dispatcher = create_dispatcher(
+        runtime=True,
         session_id=session_id,
         attacker_ip=attacker_ip,
         attacker_port=attacker_port,

@@ -54,6 +54,9 @@ class TraceRecorder:
         latency_ms: int = 0,
         matched_patterns: Optional[List[str]] = None,
         l0_flags: Optional[List[str]] = None,
+        channel: str = "interactive",
+        attack_technique_ids: Optional[List[str]] = None,
+        session_label: str = "",
     ) -> dict:
         record = {
             "ts": datetime.now(tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
@@ -63,13 +66,14 @@ class TraceRecorder:
             "raw_cmd": raw_cmd,
             "segments": segments,
             "handlers": handlers,
+            "channel": channel,
             "fs_paths_touched": fs_paths_touched or [],
             "overlay_write": overlay_write,
             "latency_ms": latency_ms,
             "matched_patterns": matched_patterns or [],
             "l0_flags": l0_flags or [],
-            "attack_technique_ids": [],   # P6
-            "session_label": "",          # P6
+            "attack_technique_ids": attack_technique_ids or [],   # P6 part 1
+            "session_label": session_label,                       # P6 part 2
         }
         try:
             if self._fh is not None:

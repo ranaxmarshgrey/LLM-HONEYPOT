@@ -1,0 +1,23 @@
+# Known SSH-bot command-script signatures (P6 classifier).
+# A session matches a signature if the signature's commands appear, in order,
+# as a subsequence of the session's commands (normalized binary+args contains).
+# Sources are public honeypot datasets / malware analyses.
+signatures:
+  - id: mirai_busybox_probe
+    commands: ["/bin/busybox", "enable", "system", "shell"]
+    source: "Cowrie/mirai telnet-ssh loader; isc.sans.edu DShield cowrie reports"
+  - id: xmrig_miner_install
+    commands: ["wget", "chmod", "xmrig"]
+    source: "crypto-miner drop seen in DShield cowrie command summaries"
+  - id: recon_then_download
+    commands: ["uname", "wget", "chmod", "./"]
+    source: "MPI 'Measuring and Preventing' cowrie dataset common loader chain"
+  - id: ssh_key_persistence
+    commands: ["mkdir", ".ssh", "echo", "authorized_keys"]
+    source: "ATT&CK T1098.004; Cowrie persistence sessions"
+  - id: cleanup_history
+    commands: ["history -c", "rm", "bash_history"]
+    source: "ATT&CK T1070.003; observed bot cleanup tail"
+  - id: cpu_profile_miner
+    commands: ["cat /proc/cpuinfo", "nproc", "free"]
+    source: "miner capability probe; DShield cowrie reports"

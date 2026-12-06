@@ -49,16 +49,40 @@ logger = logging.getLogger("ssh_server")
 # ---------------------------------------------------------------------------
 # Host key — generated once, reused across restarts
 # ---------------------------------------------------------------------------
-HOST_KEY_PATH = PROJECT_ROOT / "host_key"
+HOST_KEY_RSA_PATH = PROJECT_ROOT / "host_key"
+HOST_KEY_ED25519_PATH = PROJECT_ROOT / "host_key_ed25519"
 
 
-def _get_host_key() -> paramiko.RSAKey:
-    if HOST_KEY_PATH.exists():
-        return paramiko.RSAKey(filename=str(HOST_KEY_PATH))
-    key = paramiko.RSAKey.generate(2048)
-    key.write_private_key_file(str(HOST_KEY_PATH))
-    logger.info("Generated new host key: %s", HOST_KEY_PATH)
-    return key
+def _get_host_keys() -> list[paramiko.PKey]:
+    """Return [Ed25519, RSA] host keys, generating if needed."""
+    keys: list[paramiko.PKey] = []
+
+    # Ed25519 (preferred by modern OpenSSH clients)
+    if HOST_KEY_ED25519_PATH.exists():
+        keys.append(paramiko.Ed25519Key(filename=str(HOST_KEY_ED25519_PATH)))
+    else:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives import serialization
+        priv = Ed25519PrivateKey.generate()
+        pem = priv.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.OpenSSH,
+            serialization.NoEncryption(),
+        )
+        HOST_KEY_ED25519_PATH.write_bytes(pem)
+        keys.append(paramiko.Ed25519Key(filename=str(HOST_KEY_ED25519_PATH)))
+        logger.info("Generated Ed25519 host key: %s", HOST_KEY_ED25519_PATH)
+
+    # RSA (fallback for older clients)
+    if HOST_KEY_RSA_PATH.exists():
+        keys.append(paramiko.RSAKey(filename=str(HOST_KEY_RSA_PATH)))
+    else:
+        key = paramiko.RSAKey.generate(2048)
+        key.write_private_key_file(str(HOST_KEY_RSA_PATH))
+        keys.append(key)
+        logger.info("Generated RSA host key: %s", HOST_KEY_RSA_PATH)
+
+    return keys
 
 
 # ---------------------------------------------------------------------------
@@ -70,6 +94,8 @@ class HoneypotSSHServer(paramiko.ServerInterface):
     def __init__(self) -> None:
         self.event = threading.Event()
         self.username: str = ""
+        self.password: str = ""
+        self.exec_command: str | None = None   # set for `ssh host "cmd"` (no PTY)
 
     def check_channel_request(self, kind: str, chanid: int) -> int:
         if kind == "session":
@@ -78,6 +104,7 @@ class HoneypotSSHServer(paramiko.ServerInterface):
 
     def check_auth_password(self, username: str, password: str) -> int:
         self.username = username
+        self.password = password
         time.sleep(random.uniform(0.3, 0.8))
         return paramiko.AUTH_SUCCESSFUL
 
@@ -98,6 +125,9 @@ class HoneypotSSHServer(paramiko.ServerInterface):
         return True
 
     def check_channel_exec_request(self, channel: paramiko.Channel, command: bytes) -> bool:
+        # `ssh user@host "cmd"` — no PTY; capture the command so the session
+        # handler routes it through the dispatcher (P6 part 0).
+        self.exec_command = command.decode("utf-8", "replace")
         self.event.set()
         return True
 
@@ -108,7 +138,7 @@ class HoneypotSSHServer(paramiko.ServerInterface):
 def _handle_connection(
     client_sock: socket.socket,
     addr: tuple,
-    host_key: paramiko.RSAKey,
+    host_keys: list[paramiko.PKey],
     persona_name: str,
 ) -> None:
     attacker_ip = addr[0]
@@ -116,7 +146,8 @@ def _handle_connection(
     logger.info("Connection from %s:%d", attacker_ip, attacker_port)
 
     transport = paramiko.Transport(client_sock)
-    transport.add_server_key(host_key)
+    for hk in host_keys:
+        transport.add_server_key(hk)
     server = HoneypotSSHServer()
 
     try:
@@ -145,6 +176,7 @@ def _handle_connection(
         logger_name="ssh_session",
     )
     dispatcher = create_dispatcher(
+        runtime=True,
         attacker_ip=attacker_ip,
         attacker_port=attacker_port,
         persona_name=persona_name,
@@ -152,13 +184,36 @@ def _handle_connection(
     )
 
     hostname = dispatcher.fakefs.hostname
-    kernel = dispatcher.fakefs.get_system_info().get(
-        "kernel_version", "5.15.0-91-generic",
-    )
+    system = dispatcher.fakefs.get_system_info()
+
+    # Exec mode (no PTY): run the command line through the dispatcher and close,
+    # exactly as Cowrie's exec channel would (P6 part 0). Each top-level chain
+    # segment is dispatched so L1/L4, scoring and tracing all apply.
+    if server.exec_command is not None:
+        from honeypot.l1_identity import chain_parts
+        dispatcher.channel = "exec"
+        line = server.exec_command
+        try:
+            for seg in (chain_parts(line) or [line]):
+                out, _src = dispatcher.dispatch(seg)
+                if out:
+                    channel.sendall((out.replace("\n", "\r\n").rstrip("\r\n") + "\r\n").encode("utf-8"))
+        except Exception:
+            logger.debug("exec error for %s: %s", attacker_ip, traceback.format_exc())
+        finally:
+            try:
+                channel.send_exit_status(0)
+            except Exception:
+                pass
+            dispatcher.close()
+            channel.close()
+            transport.close()
+            logger.info("Exec session for %s: %r", attacker_ip, line[:80])
+        return
 
     # Send SSH login banner
     banner = (
-        f"\r\nWelcome to Ubuntu 22.04.3 LTS (GNU/Linux {kernel} x86_64)\r\n"
+        f"\r\nWelcome to {system['os']} (GNU/Linux {system['kernel']} {system['arch']})\r\n"
         f"\r\n"
         f" * Documentation:  https://help.ubuntu.com\r\n"
         f" * Management:     https://landscape.canonical.com\r\n"
@@ -229,7 +284,8 @@ def _handle_connection(
                         transport.close()
                         return
                     elif ord(ch) >= 32:
-                        buf += ch
+                        if len(buf) < 8193:
+                            buf += ch
                         channel.sendall(ch.encode("utf-8"))
             else:
                 time.sleep(0.05)
@@ -294,8 +350,9 @@ def main() -> None:
         datefmt="%H:%M:%S",
     )
 
-    host_key = _get_host_key()
-    logger.info("Host key fingerprint: %s", host_key.get_fingerprint().hex())
+    host_keys = _get_host_keys()
+    for hk in host_keys:
+        logger.info("%s fingerprint: %s", hk.get_name(), hk.get_fingerprint().hex())
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -312,7 +369,7 @@ def main() -> None:
             client_sock, addr = sock.accept()
             t = threading.Thread(
                 target=_handle_connection,
-                args=(client_sock, addr, host_key, args.persona),
+                args=(client_sock, addr, host_keys, args.persona),
                 daemon=True,
             )
             t.start()

@@ -1,0 +1,153 @@
+# ATT&CK rule table (P6, plan §3.10). Each rule maps a regex over a NORMALIZED
+# command segment to one ATT&CK technique. A segment may match several rules
+# (several techniques). Every rule cites a source: an ATT&CK technique URL or an
+# Atomic Red Team test id (https://github.com/redcanaryco/atomic-red-team).
+#
+# Fields: id, pattern, technique_id, tactic, source
+#
+# "sc:<name>" in source means this rule also absorbs one of the 9 existing
+# Threat Scorer PatternDetector patterns (mapping documented in attack/mapper.py).
+
+rules:
+  # --- T1059.004 Command and Scripting Interpreter: Unix Shell ---
+  - id: shell_interpreter_c
+    pattern: '\b(?:sh|bash|dash|zsh)\s+-c\b'
+    technique_id: T1059.004
+    tactic: execution
+    source: https://attack.mitre.org/techniques/T1059/004/
+  - id: reverse_shell_devtcp
+    pattern: '/dev/tcp/|\bbash\s+-i\b|\bnc\b.*\s-e\s'
+    technique_id: T1059.004
+    tactic: execution
+    source: atomic-red-team T1059.004-1 ; sc:reverse_shell
+
+  # --- T1105 Ingress Tool Transfer ---
+  - id: ingress_wget_curl
+    pattern: '\b(?:wget|curl|tftp|fetch)\b'
+    technique_id: T1105
+    tactic: command-and-control
+    source: https://attack.mitre.org/techniques/T1105/ ; sc:download_and_execute
+  - id: ingress_scp
+    pattern: '\bscp\b|\brsync\b'
+    technique_id: T1105
+    tactic: command-and-control
+    source: https://attack.mitre.org/techniques/T1105/
+
+  # --- T1053.003 Scheduled Task/Job: Cron ---
+  - id: cron_edit
+    pattern: '\bcrontab\b|/etc/cron|/var/spool/cron'
+    technique_id: T1053.003
+    tactic: persistence
+    source: https://attack.mitre.org/techniques/T1053/003/ ; atomic T1053.003-1
+
+  # --- T1098.004 Account Manipulation: SSH Authorized Keys ---
+  - id: ssh_authorized_keys
+    pattern: 'authorized_keys|\.ssh/authorized_keys|>>\s*~?/?\.ssh'
+    technique_id: T1098.004
+    tactic: persistence
+    source: https://attack.mitre.org/techniques/T1098/004/
+
+  # --- T1082 System Information Discovery ---
+  - id: sysinfo
+    pattern: '\b(?:uname|hostnamectl|lsb_release|lscpu|lsblk|dmidecode)\b|/proc/(?:cpuinfo|version)|/etc/os-release'
+    technique_id: T1082
+    tactic: discovery
+    source: https://attack.mitre.org/techniques/T1082/ ; sc:recon_sweep
+
+  # --- T1033 System Owner/User Discovery ---
+  - id: user_discovery
+    pattern: '\b(?:whoami|id|groups|who|w|logname)\b'
+    technique_id: T1033
+    tactic: discovery
+    source: https://attack.mitre.org/techniques/T1033/
+
+  # --- T1087 Account Discovery ---
+  - id: account_discovery
+    pattern: '/etc/passwd|/etc/group|\bgetent\b|\blastlog\b'
+    technique_id: T1087
+    tactic: discovery
+    source: https://attack.mitre.org/techniques/T1087/001/ ; sc:recon_sweep
+
+  # --- T1057 Process Discovery ---
+  - id: process_discovery
+    pattern: '\b(?:ps|top|htop|pgrep)\b|/proc/\d+'
+    technique_id: T1057
+    tactic: discovery
+    source: https://attack.mitre.org/techniques/T1057/
+
+  # --- T1049 System Network Connections Discovery ---
+  - id: net_connections
+    pattern: '\b(?:netstat|ss|lsof)\b'
+    technique_id: T1049
+    tactic: discovery
+    source: https://attack.mitre.org/techniques/T1049/
+
+  # --- T1016 System Network Configuration Discovery ---
+  - id: net_config
+    pattern: '\b(?:ifconfig|iproute2|route|arp)\b|\bip\s+(?:a|addr|route|link)\b|/etc/resolv.conf'
+    technique_id: T1016
+    tactic: discovery
+    source: https://attack.mitre.org/techniques/T1016/
+
+  # --- T1083 File and Directory Discovery ---
+  - id: file_discovery
+    pattern: '\b(?:ls|find|locate|tree|dir)\b'
+    technique_id: T1083
+    tactic: discovery
+    source: https://attack.mitre.org/techniques/T1083/
+
+  # --- T1552.001 Unsecured Credentials: Credentials In Files ---
+  - id: creds_in_files
+    pattern: '\.env\b|credentials\b|\.aws/|\.git-credentials|\.npmrc|config\.(?:php|yml|yaml|json)|\bgrep\b.*passw'
+    technique_id: T1552.001
+    tactic: credential-access
+    source: https://attack.mitre.org/techniques/T1552/001/ ; sc:credential_harvesting
+
+  # --- T1552.004 Unsecured Credentials: Private Keys ---
+  - id: private_keys
+    pattern: 'id_rsa|id_ed25519|id_dsa|\.pem\b|\.ssh/id_|BEGIN (?:RSA |OPENSSH )?PRIVATE KEY'
+    technique_id: T1552.004
+    tactic: credential-access
+    source: https://attack.mitre.org/techniques/T1552/004/ ; sc:credential_harvesting
+
+  # --- T1548.003 Abuse Elevation Control Mechanism: Sudo and Sudo Caching ---
+  - id: sudo_abuse
+    pattern: '\bsudo\b|/etc/sudoers|\bsu\s|\bsu$'
+    technique_id: T1548.003
+    tactic: privilege-escalation
+    source: https://attack.mitre.org/techniques/T1548/003/ ; sc:privilege_escalation_chain
+
+  # --- T1070.003 Indicator Removal: Clear Command History ---
+  - id: clear_history
+    pattern: 'history\s+-c|>\s*~?/?\.bash_history|unset\s+HISTFILE|rm\s+.*bash_history'
+    technique_id: T1070.003
+    tactic: defense-evasion
+    source: https://attack.mitre.org/techniques/T1070/003/ ; atomic T1070.003-1
+
+  # --- T1222.002 File and Directory Permissions Modification: Linux and Mac ---
+  - id: perms_mod
+    pattern: '\b(?:chmod|chown|chattr|chgrp)\b'
+    technique_id: T1222.002
+    tactic: defense-evasion
+    source: https://attack.mitre.org/techniques/T1222/002/
+
+  # --- T1496 Resource Hijacking (crypto mining) ---
+  - id: resource_hijack
+    pattern: '\bxmrig\b|\bminerd\b|\bcpuminer\b|stratum\+tcp|\bmonero\b|\.xmr\b'
+    technique_id: T1496
+    tactic: impact
+    source: https://attack.mitre.org/techniques/T1496/
+
+  # --- T1021.004 Remote Services: SSH (lateral movement) ---
+  - id: lateral_ssh
+    pattern: '\bssh\s+\S+@|\bssh\s+-i\b|\bsshpass\b'
+    technique_id: T1021.004
+    tactic: lateral-movement
+    source: https://attack.mitre.org/techniques/T1021/004/
+
+  # --- T1110 Brute Force (auth events; matched on synthetic login markers) ---
+  - id: brute_force_auth
+    pattern: '^\s*#auth-failed\b|hydra\b|medusa\b|ncrack\b'
+    technique_id: T1110
+    tactic: credential-access
+    source: https://attack.mitre.org/techniques/T1110/

@@ -381,6 +381,36 @@ def build_skeleton(gi: GenInput) -> Tuple[dict, dict]:
 
     honeytokens: List[dict] = []
 
+    # --- generic honeytoken SLOTS (P6 part 3), one set under the first human
+    #     user. Base content is an innocuous placeholder; per-IP values are
+    #     written into the overlay at runtime. Registered paths are exempt from
+    #     the secret-safety validator rule. ---
+    if human_users:
+        hu = human_users[0]["name"]
+        hhome = human_users[0]["home"]
+        _slots = [
+            (f"{hhome}/.aws/credentials", "fake_aws_key", "0600",
+             "[default]\naws_access_key_id={{value}}\n"),
+            (f"{hhome}/.ssh/id_rsa", "fake_ssh_key", "0600",
+             "-----BEGIN OPENSSH PRIVATE KEY-----\n{{value}}\n-----END OPENSSH PRIVATE KEY-----\n"),
+            (f"{hhome}/.config/app/.env", "fake_db_credential", "0600",
+             "DB_USER=appuser\nDB_PASSWORD={{value}}\n"),
+        ]
+        for path, kind, mode, template in _slots:
+            _ensure_parents(files, path, human_homes, install_epoch)
+            _add(files, path, kind="file", owner=hu, mode=mode, mtime=file_mtime(),
+                 content="# provisioned on first setup\n")
+            honeytokens.append({"path": path, "kind": kind, "template": template})
+
+    # --- AI-agent canary (P6 part 4): /etc/motd lure + the referenced file ---
+    from honeypot import canary as _canary
+    if _canary.enabled():
+        _add(files, "/etc/motd", kind="file", owner="root", mode="0644", mtime=file_mtime(),
+             content=_canary.motd_line(hostname))
+        _ensure_parents(files, _canary.SENTINEL_PATH, human_homes, install_epoch)
+        _add(files, _canary.SENTINEL_PATH, kind="file", owner="root", mode="0644",
+             mtime=file_mtime(), content=_canary.SENTINEL_CONTENT)
+
     # --- flavour: content + honeytoken SLOTS only (never structure) ---
     if gi.flavour == Flavour.FINANCE:
         _apply_finance_flavour(gi, files, llm_targets, honeytokens, human_users, file_mtime)
