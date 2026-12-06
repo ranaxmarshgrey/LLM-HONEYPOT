@@ -591,8 +591,33 @@ def handle_groups(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) 
     return f"{target} : {' '.join(user.groups)}"
 
 
+def _user_can_sudo(fakefs: FakeFS, username: str) -> bool:
+    """A user may sudo iff they are root or in the 'sudo' group — the single
+    source of truth is users[].sudo (reflected as 'sudo' in the user's groups)."""
+    if username == "root":
+        return True
+    u = fakefs.get_user(username)
+    return bool(u and "sudo" in u.groups)
+
+
 def handle_sudo(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) -> str:
-    """Simulate ``sudo`` — never grants root, shows realistic failure."""
+    """Simulate ``sudo``. ``sudo -l`` reflects the user's sudo privilege
+    (users[].sudo); running a command never actually grants root."""
+    user = session.current_user
+    can = _user_can_sudo(fakefs, user)
+
+    # sudo -l : list privileges
+    if "-l" in (cmd.flags or []) or (cmd.args and cmd.args[0] == "-l"):
+        if can:
+            return (
+                f"Matching Defaults entries for {user} on {fakefs.hostname}:\n"
+                "    env_reset, mail_badpass,\n"
+                "    secure_path=/usr/local/sbin\\:/usr/local/bin\\:/usr/sbin\\:/usr/bin\\:/sbin\\:/bin\n\n"
+                f"User {user} may run the following commands on {fakefs.hostname}:\n"
+                "    (ALL : ALL) ALL"
+            )
+        return f"Sorry, user {user} may not run sudo on {fakefs.hostname}."
+
     if not cmd.subcommand:
         return (
             "usage: sudo -h | -K | -k | -V\n"
@@ -600,10 +625,16 @@ def handle_sudo(fakefs: FakeFS, session: SessionProtocol, cmd: ParsedCommand) ->
             "[-h host] [-p prompt] [-R directory] [-T timeout] [-u user] "
             "[VAR=value] [-i | -s] [command [arg ...]]"
         )
+    if not can:
+        return (
+            f"[sudo] password for {user}: \n"
+            f"Sorry, user {user} is not allowed to execute "
+            f"'{cmd.subcommand}' as root on {fakefs.hostname}."
+        )
+    # a sudoer: realistic password prompt then failure (we never grant root)
     return (
-        f"[sudo] password for {session.current_user}: \n"
-        f"Sorry, user {session.current_user} is not allowed to execute "
-        f"'{cmd.subcommand}' as root on {fakefs.hostname}."
+        f"[sudo] password for {user}: \n"
+        "sudo: a password is required"
     )
 
 

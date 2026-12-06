@@ -17,6 +17,7 @@ Only commands that are neither L1 nor fast-path reach L4. For those:
 """
 from __future__ import annotations
 
+import hashlib
 import inspect
 import re
 from typing import Awaitable, Callable, Optional, Tuple
@@ -82,14 +83,48 @@ def command_family(raw: str) -> str:
 
 class L4Layer:
     def __init__(self, fakefs, store, ip: str, llm: Optional[LLMFn],
-                 clock=None, max_calls_per_hour: int = MAX_LLM_CALLS_PER_HOUR) -> None:
+                 clock=None, max_calls_per_hour: int = MAX_LLM_CALLS_PER_HOUR,
+                 bundle_hash: Optional[str] = None) -> None:
         self._fakefs = fakefs
         self._store = store
         self._ip = ip
         self._llm = llm
         self._max_calls = max_calls_per_hour
+        self._bundle_hash = bundle_hash
         import time as _t
         self._clock = clock or _t.time
+
+    # -- canonical cache key (plan §3.8) -----------------------------------
+
+    def readset_hash(self, raw: str, session) -> str:
+        """Hash of the state the command reads: cwd + each resolved path arg,
+        over base⊕overlay. If the IP's overlay changed a read path, this
+        changes and the canonical lookup misses (approximation; documented)."""
+        parsed = parse_command(raw)
+        cwd = session.current_directory
+        overlay = getattr(session, "overlay", None)
+        readset = [cwd] + [self._fakefs.resolve_path(cwd, a)
+                           for a in parsed.args if not a.startswith("-")]
+        parts = []
+        for p in sorted(set(readset)):
+            marker = "-"
+            try:
+                if overlay is not None and overlay.is_directory(p, self._fakefs):
+                    marker = "D:" + ",".join(sorted(overlay.get_merged_children(p, self._fakefs)))
+                elif overlay is not None and overlay.is_file(p, self._fakefs):
+                    marker = "F:" + (overlay.get_content(p, self._fakefs) or "")
+                elif self._fakefs.path_exists(p):
+                    marker = "E"
+            except Exception:
+                marker = "?"
+            parts.append(p + "=" + hashlib.sha256(marker.encode("utf-8")).hexdigest()[:12])
+        return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+
+    def cache_key(self, raw: str, session) -> str:
+        norm = normalize_command(raw)
+        return hashlib.sha256(
+            (norm + "\0" + session.current_directory + "\0" + self.readset_hash(raw, session))
+            .encode("utf-8")).hexdigest()
 
     # -- public -------------------------------------------------------------
 
@@ -101,7 +136,15 @@ class L4Layer:
         norm = normalize_command(raw)
         family = command_family(raw)
 
-        # 1. memo short-circuit (no LLM call)
+        # 1. canonical cache (deployment-wide, pre-warmed only). Bound to the
+        #    bundle content_hash; keyed by command+cwd+read-set hash so an
+        #    overlay change on a read path misses (decision_log D2).
+        if self._bundle_hash is not None:
+            cached = self._store.cache_get(self._bundle_hash, self.cache_key(raw, session))
+            if cached is not None:
+                return cached, "cache"
+
+        # 2. per-IP memo short-circuit (no LLM call)
         memo = self._store.memo_lookup(self._ip, norm)
         if memo is not None:
             return memo, "memo"
@@ -130,6 +173,25 @@ class L4Layer:
                                 "timestamp": self._clock()})
                 return stored, "llm"
         return self._fallback(raw), "fallback"
+
+    async def generate_validated(self, raw: str, session) -> Optional[str]:
+        """Generate + validate an output with NO side effects (no memo, no
+        quota, no cache write). Used by the offline pre-warm. Returns the
+        accepted output or None."""
+        if self._llm is None:
+            return None
+        system, user = self._build_prompt(raw, command_family(raw), session)
+        for _attempt in range(2):
+            try:
+                out = self._llm(system, user)
+                if inspect.isawaitable(out):
+                    out = await out
+            except Exception:
+                return None
+            cleaned = strip_reasoning(out)
+            if self._accept(cleaned, raw, session):
+                return cleaned
+        return None
 
     # -- internals ----------------------------------------------------------
 

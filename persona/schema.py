@@ -179,12 +179,14 @@ class CronEntry(BaseModel):
 
 class FileNode(BaseModel):
     """A path in the bundle (plan §3.3: path → {mode, owner, mtime, size,
-    content|content_ref}).
+    content}).
 
     Interpretation (reported): the plan's ``files`` map does not distinguish
     files from directories, but referential integrity ("every user has a home
     *folder*") needs that distinction, so a ``kind`` field is added; it defaults
-    to ``file`` so existing-style entries stay valid.
+    to ``file`` so existing-style entries stay valid. The plan's optional
+    ``content_ref`` indirection was dropped (P5 step 0): the generator always
+    emits inline ``content``, so a ref field was dead weight.
     """
     model_config = ConfigDict(extra="forbid")
 
@@ -194,7 +196,6 @@ class FileNode(BaseModel):
     mtime: int = Field(ge=0)
     size: Optional[int] = None
     content: Optional[str] = None
-    content_ref: Optional[str] = None
 
 
 class Honeytoken(BaseModel):

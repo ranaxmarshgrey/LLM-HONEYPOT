@@ -136,7 +136,8 @@ class HoneypotCommandDispatcher:
         self._seq = 0
         # L4 LLM path with per-IP memo + validator + quota (built after the
         # session exists so it can read cwd/overlay).
-        self._l4 = L4Layer(self._fakefs, self._store, attacker_ip, l4_llm, clock=clock)
+        self._l4 = L4Layer(self._fakefs, self._store, attacker_ip, l4_llm, clock=clock,
+                           bundle_hash=(self._bundle.content_hash if self._bundle else None))
 
         async def handle_unknown(raw: str, session: SimpleSession) -> Tuple[str, str]:
             return await self._l4.handle(raw, session, self._session_id)
@@ -305,8 +306,8 @@ class HoneypotCommandDispatcher:
         parsed = parse_command(raw_input.strip())
         if source == "l1":
             log_source = "l1"
-        elif source == "memo":
-            log_source = "memo"
+        elif source in ("memo", "cache"):
+            log_source = source
         else:
             log_source = _SOURCE_TO_LOG_SOURCE.get(source, "error")
             if source == "fast_path" and parsed.binary in _FILE_READ_COMMANDS:

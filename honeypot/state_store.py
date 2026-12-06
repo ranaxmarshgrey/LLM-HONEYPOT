@@ -82,8 +82,55 @@ class StateStore:
                 CREATE TABLE IF NOT EXISTS events(
                     id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, ip TEXT,
                     kind TEXT, detail TEXT);
+                CREATE TABLE IF NOT EXISTS canonical_cache(
+                    bundle_hash TEXT, cache_key TEXT, output TEXT,
+                    provenance TEXT, created REAL,
+                    PRIMARY KEY(bundle_hash, cache_key));
                 """
             )
+
+    # -- canonical cache (deployment-wide, bound to bundle content_hash) ----
+    # Decision_log D2: "cache scope follows fact scope". Only PRE-WARMED,
+    # validated outputs live here (shared across all attackers). Runtime
+    # LLM outputs never land here — they go to the per-IP memo only.
+
+    def cache_get(self, bundle_hash: str, cache_key: str) -> Optional[str]:
+        with self._lock:
+            row = self._db.execute(
+                "SELECT output FROM canonical_cache WHERE bundle_hash=? AND cache_key=?",
+                (bundle_hash, cache_key)).fetchone()
+            return row["output"] if row else None
+
+    def cache_put(self, bundle_hash: str, cache_key: str, output: str,
+                  provenance: Optional[dict] = None) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO canonical_cache(bundle_hash,cache_key,output,provenance,created) "
+                "VALUES(?,?,?,?,?) ON CONFLICT(bundle_hash,cache_key) DO UPDATE SET "
+                "output=excluded.output, provenance=excluded.provenance, created=excluded.created",
+                (bundle_hash, cache_key, output, json.dumps(provenance or {}), self._clock()))
+
+    def cache_clear(self, bundle_hash: Optional[str] = None) -> int:
+        with self._lock, self._db:
+            if bundle_hash is None:
+                n = self._db.execute("SELECT COUNT(*) c FROM canonical_cache").fetchone()["c"]
+                self._db.execute("DELETE FROM canonical_cache")
+            else:
+                n = self._db.execute("SELECT COUNT(*) c FROM canonical_cache WHERE bundle_hash=?",
+                                     (bundle_hash,)).fetchone()["c"]
+                self._db.execute("DELETE FROM canonical_cache WHERE bundle_hash=?", (bundle_hash,))
+        return n
+
+    def cache_stats(self, bundle_hash: Optional[str] = None) -> dict:
+        with self._lock:
+            if bundle_hash is None:
+                total = self._db.execute("SELECT COUNT(*) c FROM canonical_cache").fetchone()["c"]
+                by = self._db.execute(
+                    "SELECT bundle_hash, COUNT(*) c FROM canonical_cache GROUP BY bundle_hash").fetchall()
+                return {"total": total, "by_bundle": {r["bundle_hash"]: r["c"] for r in by}}
+            c = self._db.execute("SELECT COUNT(*) c FROM canonical_cache WHERE bundle_hash=?",
+                                 (bundle_hash,)).fetchone()["c"]
+            return {"total": c, "by_bundle": {bundle_hash: c}}
 
     # -- events -------------------------------------------------------------
 

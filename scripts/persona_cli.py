@@ -62,6 +62,51 @@ def cmd_generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_reset_memo(args: argparse.Namespace) -> int:
+    from honeypot.state_store import StateStore, runtime_state_db_path
+
+    store = StateStore(runtime_state_db_path())
+    try:
+        print(f"Removed {store.memo_reset(args.ip)} memo entries")
+    finally:
+        store.close()
+    return 0
+
+
+def cmd_cache(args: argparse.Namespace) -> int:
+    from honeypot.state_store import StateStore, runtime_state_db_path
+
+    db = args.db or runtime_state_db_path()
+    store = StateStore(db)
+    try:
+        if args.cache_action == "prewarm":
+            from persona.generator import default_llm, load_bundle
+            from honeypot.prewarm import prewarm
+            bundle = load_bundle(args.bundle)
+            llm = None if args.no_llm else default_llm()
+            if llm is None:
+                print("WARNING: no API key (or --no-llm); nothing to pre-warm "
+                      "(L4 outputs need a live LLM).")
+            stats = prewarm(bundle, store, llm, corpus_path=args.corpus)
+            print(f"pre-warm ({db}) bundle={bundle.content_hash[:12]}:")
+            for k, v in stats.items():
+                print(f"  {k}: {v}")
+        elif args.cache_action == "stats":
+            bh = _bundle_hash(args.bundle) if args.bundle else None
+            print(store.cache_stats(bh))
+        elif args.cache_action == "clear":
+            bh = _bundle_hash(args.bundle) if args.bundle else None
+            print(f"cleared {store.cache_clear(bh)} canonical cache entries")
+    finally:
+        store.close()
+    return 0
+
+
+def _bundle_hash(path: str) -> str:
+    from persona.generator import load_bundle
+    return load_bundle(path).content_hash
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="honeypot", description="Honeypot tools")
     top = parser.add_subparsers(dest="group", required=True)
@@ -83,6 +128,31 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--no-llm", action="store_true",
                      help="force template-only generation")
     gen.set_defaults(func=cmd_generate)
+    state = top.add_parser("state", help="runtime state tools")
+    state_commands = state.add_subparsers(dest="action", required=True)
+    reset = state_commands.add_parser("reset-memo", help="clear validated L4 memo entries")
+    scope = reset.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--ip", help="clear entries for this source IP")
+    scope.add_argument("--all", action="store_true", help="clear entries for all source IPs")
+    reset.set_defaults(func=cmd_reset_memo)
+
+    # cache prewarm/stats/clear (P5)
+    cache = top.add_parser("cache", help="canonical cache tools")
+    cache_cmds = cache.add_subparsers(dest="cache_action", required=True)
+    pw = cache_cmds.add_parser("prewarm", help="pre-warm the canonical cache from a corpus")
+    pw.add_argument("--bundle", required=True, help="persona.json to pre-warm for")
+    pw.add_argument("--corpus", default=None, help="corpus file (default eval/corpora/prewarm_commands.txt)")
+    pw.add_argument("--db", default=None, help="state DB path (default: runtime state DB)")
+    pw.add_argument("--no-llm", action="store_true")
+    pw.set_defaults(func=cmd_cache)
+    st = cache_cmds.add_parser("stats", help="canonical cache stats")
+    st.add_argument("--bundle", default=None, help="limit to this bundle")
+    st.add_argument("--db", default=None)
+    st.set_defaults(func=cmd_cache)
+    cl = cache_cmds.add_parser("clear", help="clear canonical cache")
+    cl.add_argument("--bundle", default=None, help="limit to this bundle")
+    cl.add_argument("--db", default=None)
+    cl.set_defaults(func=cmd_cache)
     return parser
 
 

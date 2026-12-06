@@ -45,7 +45,7 @@ from pythonjsonlogger import jsonlogger
 # ---------------------------------------------------------------------------
 
 _VALID_RESPONSE_SOURCES = {"l1", "dict", "fakefs", "llm", "llm_primary",
-                           "llm_fallback", "memo", "error"}
+                           "llm_fallback", "memo", "cache", "error"}
 _VALID_EVENT_TYPES = {
     "session_start",
     "login_attempt",

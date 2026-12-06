@@ -328,7 +328,10 @@ def build_skeleton(gi: GenInput) -> Tuple[dict, dict]:
         shadow_lines.append(f"{u['name']}:{h}:{(install_epoch // 86400)}:0:99999:7:::")
     if any(u["name"] == "root" and "sudo" not in u["groups"] for u in users):
         pass
-    group_lines.append("sudo:x:27:" + ",".join(sorted(u["name"] for u in human_users)))
+    # sudo group membership is driven by users[].sudo (single source of truth),
+    # excluding root (root's power is uid 0, not group membership).
+    _sudoers = sorted(u["name"] for u in users if u.get("sudo") and u["uid"] != 0)
+    group_lines.append("sudo:x:27:" + ",".join(_sudoers))
     _add(files, "/etc/passwd", kind="file", owner="root", mode="0644", mtime=file_mtime(),
          content="\n".join(passwd_lines) + "\n")
     _add(files, "/etc/group", kind="file", owner="root", mode="0644", mtime=file_mtime(),

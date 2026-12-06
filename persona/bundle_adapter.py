@@ -166,6 +166,16 @@ def bundle_to_legacy_raw(bundle: PersonaBundle, now_epoch: int | None = None) ->
             }
         crontab.update(content=content, size_bytes=len(content.encode("utf-8")))
 
+    # /etc/resolv.conf from network.dns (P5 step 0)
+    dns = list(bundle.network.dns or [])
+    if dns:
+        resolv = "".join(f"nameserver {ns}\n" for ns in dns) + "options edns0 trust-ad\n"
+        fs["/etc/resolv.conf"] = {
+            "type": "file", "owner": "root", "group": "root", "permissions": "0644",
+            "created": _iso(tm.install_epoch), "modified": _iso(tm.install_epoch),
+            "size_bytes": len(resolv.encode("utf-8")), "content": resolv,
+        }
+
     _ensure_identity_files(fs, system, users, now_epoch)
     _ensure_parent_dirs(fs, now_epoch)
     _build_children(fs)

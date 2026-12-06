@@ -1,0 +1,42 @@
+# Pre-warm command corpus (P5, decision_log D5).
+# Format: <command><TAB><source>
+# Only commands that the router sends to L4 (no L1 / dictionary handler) are
+# actually pre-warmed; the rest are listed so the dry-run coverage is visible.
+# Sources:
+#   suite    = our own attack/eval suite (tests/, fingerprint probes)
+#   dshield  = SANS ISC / DShield "most-reported SSH commands" cowrie reports
+#              (isc.sans.edu, cowrie honeypot command summaries)
+#   mpi      = "Measuring and Preventing..." / MPI cowrie dataset command lists
+#   lit      = literature examples (HoneyGPT arXiv:2406.01882; SoK arXiv:2510.25939)
+#
+# --- recon / discovery (mostly L4-bound; uname/id/hostname go to L1) ---
+lscpu	dshield
+lsblk	dshield
+lsb_release -a	lit
+cat /etc/issue	dshield
+crontab -r	mpi
+nproc	dshield
+vmstat	suite
+dmesg	lit
+lspci	suite
+# --- tooling probes attackers run to stage payloads (L4-bound) ---
+perl -v	dshield
+gcc --version	suite
+make --version	suite
+tmux -V	suite
+screen -v	suite
+wget --version	mpi
+busybox	dshield
+# --- crypto-miner / botnet recon seen in DShield cowrie reports (L4-bound) ---
+cat /proc/loadavg	dshield
+free -g	dshield
+cat /sys/class/net/eth0/address	mpi
+history -c	dshield
+ulimit -a	lit
+# --- these resolve at L1 or the dictionary; listed for dry-run coverage ---
+uname -a	dshield
+id	dshield
+whoami	dshield
+ls -la	dshield
+cat /etc/passwd	dshield
+ps aux	dshield
