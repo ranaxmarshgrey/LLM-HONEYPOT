@@ -30,6 +30,8 @@ PORT_SERVICES: Dict[int, tuple[str, ...]] = {
     22:    ("sshd",),
     80:    ("nginx", "apache", "apache2", "httpd", "caddy"),
     443:   ("nginx", "apache", "apache2", "httpd", "caddy"),
+    445:   ("smbd", "samba"),
+    2049:  ("rpc.nfsd", "nfsd", "nfs"),
     2375:  ("dockerd", "docker"),
     2376:  ("dockerd", "docker"),
     3000:  ("node", "npm"),

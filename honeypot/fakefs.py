@@ -202,6 +202,27 @@ class FakeFS:
         self._session_processes: List[ProcessInfo] = []
         self._session_hostname: Optional[str] = None
 
+    @classmethod
+    def from_raw(cls, raw: dict, name: str = "bundle") -> "FakeFS":
+        """Construct a FakeFS from an in-memory legacy-format raw dict.
+
+        Used by the bundle adapter (P4a) so the runtime FakeFS can be built from
+        a persona *bundle* instead of a ``personas/*.json`` file. Validates the
+        same way ``__init__`` does.
+        """
+        self = cls.__new__(cls)
+        self._persona_name = name
+        self._persona = Persona.model_validate(raw)
+        now = datetime.now(tz=timezone.utc)
+        errors = _validate_persona(raw, now)
+        if errors:
+            raise ValueError("persona consistency violations:\n"
+                             + "\n".join(f"  - {e}" for e in errors))
+        self._raw = raw
+        self._session_processes = []
+        self._session_hostname = None
+        return self
+
     # ------------------------------------------------------------------
     # Internal loaders
     # ------------------------------------------------------------------

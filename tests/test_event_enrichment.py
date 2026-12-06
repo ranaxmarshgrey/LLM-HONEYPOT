@@ -76,10 +76,17 @@ class TestFinerGrainedSource:
 
     def test_dict_source_for_simple_command(self, log_path):
         d = _make_dispatcher(log_path)
-        _run(d, "whoami")
+        _run(d, "date")  # a fast-path command that is NOT an L1 identity command
         events = _read_events(log_path)
         cmds = [e for e in events if e["event_type"] == "command"]
         assert cmds[-1]["response_source"] == "dict"
+
+    def test_l1_source_for_identity_command(self, log_path):
+        d = _make_dispatcher(log_path)
+        _run(d, "whoami")  # P4a: identity commands are answered by L1
+        events = _read_events(log_path)
+        cmds = [e for e in events if e["event_type"] == "command"]
+        assert cmds[-1]["response_source"] == "l1"
 
     def test_fakefs_source_for_cat(self, log_path):
         d = _make_dispatcher(log_path)
@@ -90,7 +97,8 @@ class TestFinerGrainedSource:
 
     def test_fakefs_source_for_head(self, log_path):
         d = _make_dispatcher(log_path)
-        _run(d, "head /etc/passwd")
+        # /etc/passwd is now an L1 sensitive path; use a non-sensitive file here.
+        _run(d, "head /etc/hostname")
         events = _read_events(log_path)
         cmds = [e for e in events if e["event_type"] == "command"]
         assert cmds[-1]["response_source"] == "fakefs"

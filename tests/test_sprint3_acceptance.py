@@ -161,12 +161,18 @@ class TestSprint3Acceptance:
         assert hostname in dispatcher.fakefs.get_uname()
 
     def test_all_fast_path(self, dispatcher):
-        """All 15 acceptance commands should resolve via fast_path."""
+        """All 15 acceptance commands resolve deterministically (no LLM).
+
+        P4a: identity/privilege commands are now answered by the L1 layer, so a
+        deterministic command is either ``fast_path`` (dictionary) or ``l1``.
+        """
         user = dispatcher.session.current_user
         for cmd_template in ACCEPTANCE_COMMANDS:
             cmd = cmd_template.format(user=user)
             _, source = dispatcher.dispatch(cmd)
-            assert source == "fast_path", f"'{cmd}' used {source}, expected fast_path"
+            assert source in ("fast_path", "l1"), (
+                f"'{cmd}' used {source}, expected a deterministic handler"
+            )
 
     def test_session_logged(self, dispatcher):
         """Every command produces a log entry."""
