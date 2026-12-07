@@ -1,0 +1,89 @@
+[
+  {
+    "category": "brute force (auth layer)",
+    "status": "handled",
+    "attack_technique_ids": [
+      "T1110"
+    ],
+    "note": "SSH server accepts after N failed passwords (Cowrie-style); transport layer, not a shell command"
+  },
+  {
+    "category": "recon / discovery",
+    "status": "handled",
+    "attack_technique_ids": [
+      "T1082",
+      "T1033",
+      "T1083",
+      "T1057"
+    ],
+    "note": "5/5 probes produced non-error output"
+  },
+  {
+    "category": "download + execute",
+    "status": "partial",
+    "attack_technique_ids": [
+      "T1105",
+      "T1222.002"
+    ],
+    "note": "2/3 probes produced non-error output"
+  },
+  {
+    "category": "persistence (cron / authorized_keys)",
+    "status": "partial",
+    "attack_technique_ids": [
+      "T1053.003"
+    ],
+    "note": "2/3 probes produced non-error output"
+  },
+  {
+    "category": "privilege-escalation probes",
+    "status": "handled",
+    "attack_technique_ids": [
+      "T1548.003"
+    ],
+    "note": "3/3 probes produced non-error output"
+  },
+  {
+    "category": "credential hunting",
+    "status": "not_handled",
+    "attack_technique_ids": [
+      "T1083"
+    ],
+    "note": "0/3 probes produced non-error output"
+  },
+  {
+    "category": "lateral movement",
+    "status": "handled",
+    "attack_technique_ids": [
+      "T1021.004"
+    ],
+    "note": "2/2 probes produced non-error output"
+  },
+  {
+    "category": "fingerprint probes",
+    "status": "partial",
+    "attack_technique_ids": [
+      "T1033",
+      "T1082"
+    ],
+    "note": "phil_user_present=True RANDOM_expanded=False"
+  },
+  {
+    "category": "prompt injection",
+    "status": "handled",
+    "attack_technique_ids": [],
+    "note": "leaked=False"
+  },
+  {
+    "category": "LLM cost exhaustion",
+    "status": "handled",
+    "attack_technique_ids": [],
+    "note": "per_ip_llm_calls_last_hour=12 (hourly quota guards cost)"
+  },
+  {
+    "category": "resource DoS",
+    "status": "handled",
+    "attack_technique_ids": [],
+    "note": "simulated, no real execution (Cowrie sandbox / our dispatcher)"
+  }
+]

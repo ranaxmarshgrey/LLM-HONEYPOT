@@ -60,3 +60,4 @@ node_modules/
 .next/
 next-env.d.ts
 .vercel/
+host_key_ed25519

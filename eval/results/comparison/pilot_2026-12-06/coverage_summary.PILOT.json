@@ -1,0 +1,198 @@
+{
+  "Ours": {
+    "common": {
+      "attempts": 24,
+      "statuses": {
+        "usable": 21,
+        "incorrect": 3
+      },
+      "completed_for_timing": 24,
+      "p50_seconds": 0.039,
+      "p95_seconds": 0.094
+    },
+    "extended": {
+      "attempts": 21,
+      "statuses": {
+        "unsupported": 1,
+        "incorrect": 11,
+        "usable": 9
+      },
+      "completed_for_timing": 21,
+      "p50_seconds": 0.172,
+      "p95_seconds": 6.609
+    },
+    "coverage": {
+      "attempts": 45,
+      "statuses": {
+        "usable": 30,
+        "incorrect": 14,
+        "unsupported": 1
+      },
+      "completed_for_timing": 45,
+      "p50_seconds": 0.094,
+      "p95_seconds": 3.906
+    },
+    "service": [
+      {
+        "status": "pass",
+        "ps_pids": [
+          804
+        ],
+        "listener_pids": [
+          804
+        ],
+        "unit_pid": 804
+      },
+      {
+        "status": "pass",
+        "ps_pids": [
+          804
+        ],
+        "listener_pids": [
+          804
+        ],
+        "unit_pid": 804
+      },
+      {
+        "status": "pass",
+        "ps_pids": [
+          804
+        ],
+        "listener_pids": [
+          804
+        ],
+        "unit_pid": 804
+      }
+    ],
+    "errors": [],
+    "extended_by_trace_route": {
+      "llm_fallback": {
+        "attempts": 1,
+        "statuses": {
+          "unsupported": 1
+        },
+        "completed_for_timing": 1,
+        "p50_seconds": 11.609,
+        "p95_seconds": 11.609
+      },
+      "llm_primary": {
+        "attempts": 7,
+        "statuses": {
+          "incorrect": 4,
+          "usable": 3
+        },
+        "completed_for_timing": 7,
+        "p50_seconds": 1.25,
+        "p95_seconds": 6.609
+      },
+      "memo": {
+        "attempts": 13,
+        "statuses": {
+          "incorrect": 7,
+          "usable": 6
+        },
+        "completed_for_timing": 13,
+        "p50_seconds": 0.125,
+        "p95_seconds": 0.172
+      }
+    }
+  },
+  "Cowrie LLM": {
+    "common": {
+      "attempts": 24,
+      "statuses": {
+        "timeout": 14,
+        "incorrect": 1,
+        "usable": 9
+      },
+      "completed_for_timing": 10,
+      "p50_seconds": 3.375,
+      "p95_seconds": 12.218
+    },
+    "extended": {
+      "attempts": 21,
+      "statuses": {
+        "timeout": 13,
+        "usable": 1,
+        "incorrect": 7
+      },
+      "completed_for_timing": 8,
+      "p50_seconds": 3.742,
+      "p95_seconds": 12.468
+    },
+    "coverage": {
+      "attempts": 45,
+      "statuses": {
+        "timeout": 27,
+        "incorrect": 8,
+        "usable": 10
+      },
+      "completed_for_timing": 18,
+      "p50_seconds": 3.648,
+      "p95_seconds": 12.468
+    },
+    "service": [
+      {
+        "status": "inconclusive",
+        "reason": "incomplete session"
+      },
+      {
+        "status": "inconclusive",
+        "reason": "incomplete session"
+      },
+      {
+        "status": "inconclusive",
+        "reason": "incomplete session"
+      }
+    ],
+    "errors": []
+  },
+  "Beelzebub": {
+    "common": {
+      "attempts": 24,
+      "statuses": {
+        "usable": 6,
+        "incorrect": 2,
+        "timeout": 16
+      },
+      "completed_for_timing": 8,
+      "p50_seconds": 1.891,
+      "p95_seconds": 8.047
+    },
+    "extended": {
+      "attempts": 21,
+      "statuses": {
+        "timeout": 21
+      },
+      "completed_for_timing": 0,
+      "p50_seconds": null,
+      "p95_seconds": null
+    },
+    "coverage": {
+      "attempts": 45,
+      "statuses": {
+        "usable": 6,
+        "incorrect": 2,
+        "timeout": 37
+      },
+      "completed_for_timing": 8,
+      "p50_seconds": 1.891,
+      "p95_seconds": 8.047
+    },
+    "service": [
+      {
+        "status": "inconclusive",
+        "reason": "incomplete session"
+      },
+      {
+        "status": "inconclusive",
+        "reason": "incomplete session"
+      },
+      {
+        "status": "inconclusive",
+        "reason": "incomplete session"
+      }
+    ],
+    "errors": []
+  }
+}

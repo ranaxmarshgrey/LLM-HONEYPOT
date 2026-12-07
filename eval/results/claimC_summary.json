@@ -1,0 +1,30 @@
+{
+  "B1_chain": {
+    "pass": 10,
+    "fail": 0
+  },
+  "B2_write_read": {
+    "pass": 10,
+    "fail": 0
+  },
+  "B3_reconnect": {
+    "pass": 10,
+    "fail": 0
+  },
+  "B3_restart": {
+    "pass": 10,
+    "fail": 0
+  },
+  "B4_overlay_iso": {
+    "pass": 10,
+    "fail": 0
+  },
+  "B4_memo_iso": {
+    "pass": 10,
+    "fail": 0
+  },
+  "identity": {
+    "pass": 10,
+    "fail": 0
+  }
+}
