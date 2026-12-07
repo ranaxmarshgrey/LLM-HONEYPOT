@@ -1,0 +1,38 @@
+{
+  "full": {
+    "B2_write_read": [
+      10,
+      10
+    ],
+    "B3_reconnect": [
+      10,
+      10
+    ],
+    "obfuscated_identity": [
+      10,
+      10
+    ],
+    "memo_consistency": [
+      10,
+      10
+    ]
+  },
+  "L1_disabled": {
+    "obfuscated_identity": [
+      0,
+      10
+    ]
+  },
+  "per_ip_state_disabled": {
+    "B3_reconnect": [
+      0,
+      10
+    ]
+  },
+  "memo_guard_disabled": {
+    "memo_consistency": [
+      0,
+      10
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+core:
+  logging:
+    logDisableTimestamp: true
+    logsPath: /tmp/logs

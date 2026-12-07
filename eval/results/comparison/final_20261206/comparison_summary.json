@@ -1,0 +1,34 @@
+{
+  "ubuntu_oracle": {
+    "cmd_n": 190,
+    "usable": 185,
+    "incorrect": 0,
+    "unsupported": 5,
+    "timeout": 0,
+    "accuracy_pct": 97.4
+  },
+  "cowrie_vanilla": {
+    "cmd_n": 190,
+    "usable": 125,
+    "incorrect": 55,
+    "unsupported": 10,
+    "timeout": 0,
+    "accuracy_pct": 65.8
+  },
+  "ours": {
+    "cmd_n": 190,
+    "usable": 145,
+    "incorrect": 15,
+    "unsupported": 25,
+    "timeout": 0,
+    "accuracy_pct": 78.4
+  },
+  "cowrie_llm": {
+    "cmd_n": 190,
+    "usable": 136,
+    "incorrect": 27,
+    "unsupported": 2,
+    "timeout": 24,
+    "accuracy_pct": 82.4
+  }
+}
